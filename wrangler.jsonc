@@ -4,9 +4,9 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/files/*"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "tahsili", "database_id": "REPLACE_WITH_D1_ID" }
+    { "binding": "DB", "database_name": "tahsili", "database_id": "7320e70e-dd17-4f39-90ba-f51101e56873" }
   ],
   "kv_namespaces": [
-    { "binding": "FILES", "id": "REPLACE_WITH_KV_ID" }
+    { "binding": "FILES", "id": "9eee8f2bb91b4ae59910a1a5bbab6528" }
   ]
 }
