@@ -1,0 +1,29 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;line-height:1.8;background:#f6f5f0;color:#1d2321}
+header{background:#1f6f5c;padding:10px 14px}header{text-align:center}header a{color:#fff;text-decoration:none}header>a{font-weight:700;font-size:1.3rem}nav{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;max-width:720px;margin:8px auto 2px}nav a{display:flex;flex-direction:column;align-items:center;padding:6px 2px;border:1px solid #ffffff55;border-radius:12px;background:#ffffff14;font-weight:700;font-size:.8rem}nav a span{font-size:1.4rem}nav a[aria-current]{background:#fffdf6;color:#17483c;border-color:#d4b25c;box-shadow:0 0 0 2px #d4b25c}
+main{max-width:720px;margin:auto;padding:14px}.c{background:#fff;border:1px solid #ddd8cc;border-radius:12px;padding:12px;margin:12px 0}.s{font-size:.82rem;color:#667}
+button,.b{display:block;width:100%;text-align:right;font:inherit;margin:6px 0;padding:9px 12px;border:1px solid #cfcabd;border-radius:9px;background:#fff;color:inherit;text-decoration:none;cursor:pointer}
+.ok{background:#dff2e4;border-color:#1f7a3f}.no{background:#fbe3e0;border-color:#b3261e}.p{background:#1f6f5c;color:#fff;text-align:center}.sel{background:#e3eefc;border-color:#2b5fad}button:disabled.p{opacity:.45}
+progress{width:100%}table{width:100%;border-collapse:collapse;background:#fff}td,th{border:1px solid #ddd8cc;padding:6px;text-align:right}
+.v{width:100%;aspect-ratio:16/9;border:0;border-radius:9px}
+.chap{cursor:pointer;user-select:none;padding:10px 0}.hid{display:none}
+@media print{.hid{display:block!important}.chap{cursor:auto}header,button,.b{display:none}body{background:#fff}.c{break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+
+/* الملزمة */
+.book,.cover,.chap{font-family:"El Messiri","Noto Naskh Arabic",serif}
+.cover{text-align:center;background:#fffdf6;border:3px double #9a7b36;border-radius:6px;padding:28px 16px;margin:10px 0;font-size:1.2rem;color:#17483c}.cover h2{font-size:1.8rem;line-height:1.7;margin:8px 0}
+.chap{text-align:center;color:#8a6a24;font-size:1.6rem;border-bottom:1px solid #c9b479}
+.book{background:#fffdf6;border:1px solid #e4d9ba;border-radius:6px;padding:4px 16px;font-size:1.4rem;line-height:1.9;color:#1b1b18;box-shadow:0 2px 10px #0000000f}
+.bq{padding:12px 0}
+.bh{text-align:center}.bh p{margin:10px 0 8px;font-weight:700;text-align:right}
+.num{display:inline-block;padding:0 22px;border:1px solid #b8964a;border-radius:30px;background:#17483c;color:#fff;font-size:1.05rem;box-shadow:0 0 0 3px #fffdf6,0 0 0 4px #b8964a}
+.orn{display:flex;align-items:center;gap:12px;color:#a8842f;font-size:1.5rem;padding:4px 8%}.orn::before,.orn::after{content:"";flex:1;height:2px;background:linear-gradient(to left,#b8964a,transparent)}.orn::after{background:linear-gradient(to right,#b8964a,transparent)}
+.book .o{padding:2px 12px}.book .o i{font-style:normal}
+.book .o.ok{color:#0b6b3a;font-weight:700;background:#e6f4e6;border:0;border-radius:6px}.book .o.ok span{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:.4em}
+@media print{.book{box-shadow:none;border:0;font-size:15pt}.bq{break-inside:avoid}.cover{break-after:page;padding-top:35vh;height:95vh}}
+.msg{background:#fff6dd;border:1px solid #d4b25c;border-radius:12px;padding:14px;text-align:center;font-weight:700;font-size:1.15rem;margin:12px auto 0;max-width:692px;width:calc(100% - 28px)}.msg:empty{display:none}@media print{.msg{display:none}}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chips button{width:auto;display:inline-block;margin:0;padding:6px 12px;border-radius:99px;font-size:.9rem}
+.key{background:#fff6dc;border-right:4px solid #c9a227;padding:8px 10px;border-radius:6px;font-weight:700}
+.book .key{font-size:1.05rem;margin:8px 0 4px;line-height:1.6}
+header{background:#2b4a8b}.p{background:#2b4a8b}nav{grid-template-columns:repeat(5,1fr)}nav a[aria-current]{color:#1d3566}
+.num{background:#1d3566}.tag{display:inline-block;background:#eef2fb;border-radius:99px;padding:0 10px;margin-left:6px}
