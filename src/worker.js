@@ -699,6 +699,25 @@ on('GET', '/files/img/:key', 'user', async ({ env, params }) => {
   return new Response(value, { headers: { 'content-type': (metadata && metadata.type) || 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
 });
 
+// ترقية قاعدة البيانات تلقائياً عند أول طلب (حتى لا يحتاج التحديث خطوة يدوية)
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  try {
+    await env.DB.prepare('SELECT original_text FROM questions LIMIT 0').all();
+  } catch {
+    const stmts = [
+      'ALTER TABLE questions ADD COLUMN original_text TEXT',
+      'ALTER TABLE files ADD COLUMN ai_next_page INTEGER NOT NULL DEFAULT 1',
+      'ALTER TABLE files ADD COLUMN ai_tokens_in INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE files ADD COLUMN ai_tokens_out INTEGER NOT NULL DEFAULT 0',
+    ];
+    for (const sql of stmts) await env.DB.prepare(sql).run().catch(() => {});
+    await env.DB.prepare("INSERT INTO d1_migrations (name) SELECT '0002_ai.sql' WHERE NOT EXISTS (SELECT 1 FROM d1_migrations WHERE name = '0002_ai.sql')").run().catch(() => {});
+  }
+  schemaReady = true;
+}
+
 // ---------- نقطة الدخول ----------
 export default {
   async fetch(req, env) {
@@ -715,6 +734,7 @@ export default {
       const params = {};
       r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
       try {
+        await ensureSchema(env);
         const user = await currentUser(req, env);
         if (r.role && !user) return fail('يجب تسجيل الدخول', 401);
         if (r.role === 'admin' && user.role !== 'admin') return fail('هذه العملية للمدير فقط', 403);
