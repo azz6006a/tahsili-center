@@ -71,10 +71,27 @@ if(location.hash!=="#videos")return;m.textContent="";el("h2","","مقاطع يو
 V.forEach(v=>{const id=(v.url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/)||[])[1];const c=el("div","c");el("h3","",v.title,c);
 if(id){const f=el("iframe","v",null,c);f.src="https://www.youtube-nocookie.com/embed/"+id;f.title=v.title;f.loading="lazy";f.allowFullscreen=true}
 const a=link(v.url,"فتح في يوتيوب","s",c);a.target="_blank";a.rel="noopener"})}
+// رفع ملف PDF بدون تسجيل؛ يُحفظ عند Cloudflare ويُعالج يوميًّا الساعة 6 صباحًا
+const INBOX="https://tahsili-inbox.tahsili-center.workers.dev/upload";
+function upload(){el("h2","","ارفع ملف أسئلة");el("p","","عندك ملف أسئلة تحصيلي؟ ارفعه هنا وبنضيف أسئلته للموقع بعد التحقق منها وحذف المكرر. ما يحتاج إيميل ولا تسجيل.");
+el("p","s","ملف PDF فقط، وحجمه أقل من 20 ميجا. الأسئلة الجديدة تظهر في الموقع عادة في اليوم التالي.");
+const c=el("div","c"),f=el("input","",null,c);f.type="file";f.accept="application/pdf,.pdf";
+const note=el("input","",null,c);note.placeholder="ملاحظة (اختياري): اسم الملزمة أو المادة";note.maxLength=200;
+const go=el("button","p","رفع الملف",c),pr=el("progress","",null,c),msg=el("p","",null,c);pr.hidden=true;
+go.onclick=()=>{const file=f.files[0];if(!file){msg.textContent="اختر ملف PDF أول.";return}
+if(!/\.pdf$/i.test(file.name)&&file.type!=="application/pdf"){msg.textContent="الملف لازم يكون PDF.";return}
+if(file.size>20*1024*1024){msg.textContent="الملف أكبر من 20 ميجا.";return}
+const x=new XMLHttpRequest();x.open("POST",INBOX);x.setRequestHeader("Content-Type","application/pdf");
+x.setRequestHeader("X-File-Name",encodeURIComponent(file.name));x.setRequestHeader("X-Note",encodeURIComponent(note.value));
+go.disabled=true;pr.hidden=false;pr.value=0;msg.textContent="جاري الرفع…";
+x.upload.onprogress=e=>{if(e.lengthComputable){pr.max=e.total;pr.value=e.loaded}};
+x.onload=()=>{go.disabled=false;let r={};try{r=JSON.parse(x.responseText)}catch(e){}
+if(x.status===200){msg.textContent="✅ "+(r.message||"تم استلام الملف");f.value="";note.value=""}else msg.textContent="❌ "+(r.message||"تعذر الرفع، جرّب مرة ثانية.")};
+x.onerror=()=>{go.disabled=false;msg.textContent="❌ تعذر الاتصال، تأكد من الإنترنت وجرّب مرة ثانية."};x.send(file)}}
 async function route(){if(groups===null)return;const h=location.hash.slice(1);m.textContent="";scrollTo(0,0);
-const tab=["exam","review","booklet","videos"].includes(h)?h:"home";
+const tab=["exam","review","booklet","videos","upload"].includes(h)?h:"home";
 document.querySelectorAll("nav a").forEach(a=>a.hash==="#"+tab?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
-try{if(h.startsWith("g/"))await group(+h.slice(2));else if(h==="review")await review();else if(h==="exam")await exam();else if(h==="booklet")await booklet();else if(h==="videos")await videos();else home()}catch(e){m.textContent="تعذر تحميل البيانات. حدّث الصفحة."}}
+try{if(h.startsWith("g/"))await group(+h.slice(2));else if(h==="review")await review();else if(h==="exam")await exam();else if(h==="booklet")await booklet();else if(h==="videos")await videos();else if(h==="upload")upload();else home()}catch(e){m.textContent="تعذر تحميل البيانات. حدّث الصفحة."}}
 addEventListener("hashchange",route);
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 fetch("data/index.json",{cache:"no-store"}).then(r=>r.json()).then(x=>{groups=x;route()}).catch(()=>m.textContent="تعذر تحميل البيانات.");
