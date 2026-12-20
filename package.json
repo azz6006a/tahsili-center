@@ -1,0 +1,15 @@
+{
+  "name": "tahsili-center",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 migrations apply tahsili --local",
+    "db:remote": "wrangler d1 migrations apply tahsili --remote",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
