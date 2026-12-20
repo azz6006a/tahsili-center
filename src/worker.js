@@ -1,4 +1,5 @@
-import { normalizeArabic, parseImport, generateForms, answerKey, grade, LETTERS } from './lib.js';
+import { normalizeArabic, parseImport, generateForms, answerKey, grade, shuffle, cryptoRandom, LETTERS } from './lib.js';
+import { extractPages, toImport, DEFAULT_MODEL, ALLOWED_MODELS } from './ai.js';
 
 // ---------- أدوات عامة ----------
 const json = (data, status = 200, headers = {}) =>
@@ -181,7 +182,15 @@ on('POST', '/api/register', null, async ({ req, env }) => {
 on('GET', '/api/admin/settings', 'admin', async ({ env }) => {
   const inv = await env.DB.prepare("SELECT value FROM settings WHERE key = 'invite_code'").first();
   const { results: users } = await env.DB.prepare('SELECT id, username, display_name, role, created_at FROM users ORDER BY id').all();
-  return json({ invite_code: inv ? inv.value : '', users });
+  const model = await env.DB.prepare("SELECT value FROM settings WHERE key = 'ai_model'").first();
+  return json({ invite_code: inv ? inv.value : '', users, ai_model: model ? model.value : DEFAULT_MODEL, ai_models: ALLOWED_MODELS, ai_ready: !!env.ANTHROPIC_API_KEY });
+});
+
+on('PUT', '/api/admin/settings/ai-model', 'admin', async ({ req, env }) => {
+  const { model } = await body(req);
+  if (!ALLOWED_MODELS.includes(model)) return fail('نموذج غير مسموح');
+  await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_model', ?)").bind(model).run();
+  return json({ ai_model: model });
 });
 
 on('POST', '/api/admin/settings/invite', 'admin', async ({ env }) => {
@@ -268,13 +277,13 @@ on('POST', '/api/admin/files/:id/import', 'admin', async ({ req, env, params, us
   for (const q of questions) {
     const norm = normalizeArabic(q.text);
     stmts.push(env.DB.prepare(
-      `INSERT INTO questions (code, file_id, page, subject, topic, difficulty, text, norm_text, evidence, reference, confidence, status, issue, duplicate_of)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,
+      `INSERT INTO questions (code, file_id, page, subject, topic, difficulty, text, original_text, norm_text, evidence, reference, confidence, status, issue, duplicate_of)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,
          CASE WHEN (SELECT MIN(id) FROM questions WHERE norm_text = ?) IS NOT NULL THEN 'duplicate' ELSE ? END,
          CASE WHEN (SELECT MIN(id) FROM questions WHERE norm_text = ?) IS NOT NULL THEN TRIM(COALESCE(?, '') || ' مطابق تماماً لسؤال سابق', ' ') ELSE ? END,
-         (SELECT MIN(id) FROM questions WHERE norm_text = ?))`
-    ).bind('tmp-' + crypto.randomUUID(), fileId, q.page, q.subject, q.topic, q.difficulty, q.text, norm, q.evidence, q.reference, q.confidence,
-      norm, q.status, norm, q.issue, q.issue, norm));
+         COALESCE((SELECT MIN(id) FROM questions WHERE norm_text = ?), (SELECT id FROM questions WHERE id = ?)))`
+    ).bind('tmp-' + crypto.randomUUID(), fileId, q.page, q.subject, q.topic, q.difficulty, q.text, q.originalText, norm, q.evidence, q.reference, q.confidence,
+      norm, q.status, norm, q.issue, q.issue, norm, q.similarTo ?? -1));
     if (q.options.length) {
       const values = q.options.map(() => '((SELECT MAX(id) FROM questions), ?, ?)').join(',');
       stmts.push(env.DB.prepare(`INSERT INTO options (question_id, position, text) VALUES ${values}`).bind(...q.options.flatMap((t, i) => [i, t])));
@@ -294,6 +303,55 @@ on('POST', '/api/admin/files/:id/import', 'admin', async ({ req, env, params, us
   if (fileId) stmts.push(env.DB.prepare("UPDATE files SET status = 'extracted' WHERE id = ?").bind(fileId));
   if (stmts.length) await env.DB.batch(stmts);
   return json({ imported: questions.length, errors });
+});
+
+
+// المعالجة التلقائية: يرسل المتصفح صور صفحات (حتى 4)، ويعيد الخادم الأسئلة المستخرجة بعد التحقق وإعادة الصياغة.
+// لا يُحفظ شيء هنا؛ المتصفح يقارنها بالبنك ثم يستوردها عبر /import.
+on('POST', '/api/admin/files/:id/ai-extract', 'admin', async ({ req, env, params }) => {
+  const f = await env.DB.prepare('SELECT id, pages FROM files WHERE id = ?').bind(params.id).first();
+  if (!f) return fail('الملف غير موجود', 404);
+  const b = await body(req);
+  const pages = Array.isArray(b.pages) ? b.pages : [];
+  if (!pages.length || pages.length > 4) return fail('أرسل من 1 إلى 4 صفحات');
+  for (const p of pages) {
+    if (!Number.isInteger(p.page) || typeof p.data !== 'string' || p.data.length > 3_000_000) return fail('صورة صفحة غير صالحة');
+  }
+  const setting = await env.DB.prepare("SELECT value FROM settings WHERE key = 'ai_model'").first();
+  const model = setting && ALLOWED_MODELS.includes(setting.value) ? setting.value : DEFAULT_MODEL;
+  let out;
+  try {
+    out = await extractPages(env, pages, model);
+  } catch (e) {
+    console.error(e);
+    return fail('تعذرت المعالجة: ' + (e.message || 'خطأ في خدمة الذكاء الاصطناعي'), 502);
+  }
+  const valid = new Set(pages.map((p) => p.page));
+  const questions = out.questions.map(toImport).map((q) => ({ ...q, page: valid.has(q.page) ? q.page : pages[0].page }));
+  const next = Math.max(...pages.map((p) => p.page)) + 1;
+  await env.DB.prepare('UPDATE files SET ai_next_page = MAX(ai_next_page, ?), ai_tokens_in = ai_tokens_in + ?, ai_tokens_out = ai_tokens_out + ? WHERE id = ?')
+    .bind(next, out.usage?.input_tokens || 0, out.usage?.output_tokens || 0, f.id).run();
+  return json({ questions, next_page: next, usage: out.usage, model: out.model });
+});
+
+on('POST', '/api/admin/files/:id/ai-reset', 'admin', async ({ env, params }) => {
+  await env.DB.prepare('UPDATE files SET ai_next_page = 1 WHERE id = ?').bind(params.id).run();
+  return json({ ok: true });
+});
+
+// ذاكرة الأسئلة: نصوص كل أسئلة البنك (عدا المرفوضة) لمقارنة التشابه في المتصفح
+on('GET', '/api/admin/questions/index', 'admin', async ({ env }) => {
+  const { results } = await env.DB.prepare("SELECT id, code, text FROM questions WHERE status NOT IN ('rejected') ORDER BY id").all();
+  return json(results);
+});
+
+// معرفات الأسئلة المفتوحة (لم تُعتمد ولم تُرفض) لوضع المراجعة السريعة
+on('GET', '/api/admin/questions/open-ids', 'admin', async ({ env, url }) => {
+  const fid = url.searchParams.get('file_id');
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM questions WHERE status IN ('pending','eligible','needs_review') ${fid ? 'AND file_id = ?' : ''} ORDER BY id`
+  ).bind(...(fid ? [fid] : [])).all();
+  return json(results.map((r) => r.id));
 });
 
 // --- الأسئلة ---
@@ -394,6 +452,20 @@ on('POST', '/api/admin/questions/:id/status', 'admin', async ({ req, env, user, 
   if (!['approved', 'rejected', 'needs_review', 'pending'].includes(b.status)) return fail('حالة غير صالحة');
   await setStatus(env, user, Number(params.id), b.status, b.note);
   return json(await loadQuestion(env, params.id));
+});
+
+// تحديد الإجابة النهائية فقط (للمراجعة السريعة) ثم الاعتماد اختيارياً
+on('POST', '/api/admin/questions/:id/quick', 'admin', async ({ req, env, user, params }) => {
+  const b = await body(req);
+  const q = await loadQuestion(env, Number(params.id));
+  const opt = q.options.find((o) => o.id === Number(b.option_id));
+  if (!opt) return fail('اختر إجابة من خيارات السؤال');
+  if (opt.id !== q.final_answer_option_id) {
+    await env.DB.prepare("UPDATE questions SET final_answer_option_id = ?, updated_at = datetime('now') WHERE id = ?").bind(opt.id, q.id).run();
+    await logQ(env, q.id, user.id, 'edit', { final: q.final_answer_option_id }, { final: opt.id });
+  }
+  if (b.approve) await setStatus(env, user, q.id, 'approved', 'مراجعة سريعة');
+  return json(await loadQuestion(env, q.id));
 });
 
 // اعتماد جماعي للأسئلة المؤهلة (التي اجتازت كل شروط الاعتماد الآلي)
@@ -587,6 +659,31 @@ on('POST', '/api/attempts/:id/submit', 'user', async ({ req, env, user, params }
 });
 
 // --- الملفات المخزنة ---
+
+// --- التدريب: مجموعات من 50 سؤالاً معتمداً، سؤال بعد سؤال مع تصحيح فوري ---
+on('GET', '/api/practice', 'user', async ({ env, url }) => {
+  const subject = url.searchParams.get('subject') || null;
+  const group = Math.max(Number(url.searchParams.get('group')) || 0, 0);
+  const w = "status = 'approved' AND final_answer_option_id IS NOT NULL" + (subject ? ' AND subject = ?' : '');
+  const args = subject ? [subject] : [];
+  const [{ results: cnt }, { results: qs }] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM questions WHERE ${w}`).bind(...args),
+    env.DB.prepare(`SELECT id, code, text, subject, image_key, final_answer_option_id AS correct FROM questions WHERE ${w} ORDER BY id LIMIT 50 OFFSET ?`).bind(...args, group * 50),
+  ]);
+  const ids = qs.map((q) => q.id);
+  const { results: opts } = ids.length
+    ? await env.DB.prepare('SELECT id, question_id, text FROM options WHERE question_id IN (SELECT value FROM json_each(?)) ORDER BY position').bind(JSON.stringify(ids)).all()
+    : { results: [] };
+  const byQ = {};
+  for (const o of opts) (byQ[o.question_id] ||= []).push({ id: o.id, text: o.text });
+  const items = qs.map((q) => ({
+    id: q.id, code: q.code, text: q.text, subject: q.subject, correct: q.correct,
+    image: q.image_key ? `/files/img/${q.image_key}` : null,
+    options: shuffle(byQ[q.id] || [], cryptoRandom),
+  }));
+  return json({ total: cnt[0].c, group, groups: Math.ceil(cnt[0].c / 50), items: shuffle(items, cryptoRandom) });
+});
+
 on('GET', '/files/doc/:id', 'admin', async ({ env, params }) => {
   const f = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(params.id).first();
   if (!f) return fail('غير موجود', 404);

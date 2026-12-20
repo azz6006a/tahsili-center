@@ -116,3 +116,19 @@ tr.click:hover { background: var(--brand-soft); }
 .tabs button { background: #fff; color: var(--ink); border-color: var(--line); }
 .tabs button.active { background: var(--brand); color: #fff; border-color: var(--brand); }
 .hidden { display: none !important; }
+
+/* المعالجة التلقائية والمراجعة السريعة والتدريب */
+.progress { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: .4rem 0 1rem; }
+.progress > div { height: 100%; background: var(--ok); transition: width .3s; }
+.center { text-align: center; }
+.quiz .qtext { font-size: 1.2rem; line-height: 1.9; margin: .8rem 0; white-space: pre-wrap; }
+.quiz .qimg { max-width: 100%; max-height: 320px; display: block; margin: .5rem auto; border: 1px solid var(--line); border-radius: 8px; }
+.opts { display: grid; gap: .5rem; margin: .8rem 0; }
+button.opt { display: flex; gap: .7rem; align-items: center; text-align: start; width: 100%; padding: .8rem 1rem; font-size: 1.05rem;
+  background: var(--card); color: inherit; border: 2px solid var(--line); border-radius: 10px; }
+button.opt b { min-width: 1.4rem; }
+button.opt.picked { border-color: var(--ok); background: var(--ok-soft); }
+button.opt.right { border-color: var(--ok); background: var(--ok-soft); opacity: 1; }
+button.opt.wrong { border-color: var(--bad); background: var(--bad-soft); opacity: 1; }
+button.opt:disabled { cursor: default; }
+.stats { display: grid; gap: .6rem; margin-bottom: .8rem; }

@@ -116,6 +116,8 @@ export function parseImport(data) {
     if (srcIdx === null) issues.push('لا توجد إجابة في المصدر');
     if (srcIdx !== null && !options[srcIdx]) issues.push('الإجابة تشير إلى خيار فارغ');
     if (srcIdx !== null && verIdx !== null && srcIdx !== verIdx) issues.push('تعارض بين إجابة الملزمة والتحقق العلمي');
+    const similarTo = Number.isInteger(q.similar_to) ? q.similar_to : null;
+    if (similarTo !== null) issues.push(`مشابه لسؤال سابق${q.similar_code ? ' ' + q.similar_code : ''}${typeof q.similarity === 'number' ? ` بنسبة ${Math.round(q.similarity * 100)}%` : ''}`);
 
     // سياسة الاعتماد الصارمة: مؤهل فقط إذا لا مشاكل وإجابة متحقق منها ومطابقة
     let status = 'pending';
@@ -136,6 +138,8 @@ export function parseImport(data) {
       reference: q.reference ?? null,
       confidence: typeof q.confidence === 'number' ? q.confidence : null,
       hasImage: !!q.has_image,
+      originalText: q.original_text ? String(q.original_text) : null,
+      similarTo,
       status,
       issue: issues.join('؛ ') || null,
     });

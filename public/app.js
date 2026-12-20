@@ -1,4 +1,5 @@
 // واجهة مركز التحصيلي — JavaScript بلا أدوات بناء
+import { buildIndex, findSimilar } from '/sim.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const app = $('#app');
@@ -75,8 +76,8 @@ async function openPdf(url) {
 }
 
 // ---------- التوجيه ----------
-const NAV_ADMIN = [['#/', 'الرئيسية'], ['#/files', 'الملفات'], ['#/review', 'المراجعة والبنك'], ['#/tests', 'الاختبارات'], ['#/settings', 'الطلاب والإعدادات']];
-const NAV_STUDENT = [['#/', 'اختباراتي']];
+const NAV_ADMIN = [['#/', 'الرئيسية'], ['#/files', 'الملفات'], ['#/quick', 'مراجعة سريعة'], ['#/review', 'المراجعة والبنك'], ['#/practice', 'تدريب'], ['#/tests', 'الاختبارات'], ['#/settings', 'الطلاب والإعدادات']];
+const NAV_STUDENT = [['#/', 'اختباراتي'], ['#/practice', 'تدريب']];
 
 function renderNav() {
   $('#top').classList.toggle('hidden', !ME);
@@ -105,9 +106,12 @@ async function route() {
     const { parts, params } = parseHash();
     const [a, b] = parts;
     if (a === 'take') return viewTake(b);
+    if (a === 'practice') return viewPractice(params);
     if (ME.role !== 'admin') return viewStudentHome();
     if (!a) return viewDashboard();
     if (a === 'files') return viewFiles();
+    if (a === 'process') return viewProcess(b);
+    if (a === 'quick') return viewQuick(params);
     if (a === 'review') return viewReview(params);
     if (a === 'q') return viewEditor(b);
     if (a === 'tests' && b) return viewTest(b);
@@ -191,7 +195,7 @@ async function viewFiles() {
     <h1>إدارة الملفات</h1>
     <div class="card">
       <h2>رفع ملفات PDF أو Word</h2>
-      <p class="muted">تُحفظ الملفات الأصلية كما هي دون تعديل. الحد 25 ميجابايت للملف.</p>
+      <p class="muted">تُحفظ الملفات الأصلية كما هي دون تعديل. الحد 25 ميجابايت للملف. بعد رفع ملف PDF تفتح «المعالجة التلقائية»: يستخرج الموقع الأسئلة، ويحذف المكرر مع البنك، ويصيغ غير الواضح، ثم تراجعها سؤالاً سؤالاً.</p>
       <div class="row"><input type="file" id="up" accept=".pdf,.doc,.docx" multiple style="max-width:420px"><button id="upBtn">رفع</button></div>
       <div id="upLog" class="muted"></div>
     </div>
@@ -209,7 +213,7 @@ async function viewFiles() {
         <td>${f.status === 'extracted' ? '<span class="badge approved">تم الاستخراج</span>' : '<span class="badge pending">لم يُستخرج</span>'}</td>
         <td><a href="#/review?file_id=${f.id}">${f.question_count}</a></td>
         <td class="muted">${fmtDate(f.uploaded_at)}</td>
-        <td class="row"><button class="small" data-import="${f.id}">استيراد أسئلة</button><button class="small ghost" data-del="${f.id}">حذف</button></td>
+        <td class="row">${/pdf/i.test(f.mime) || /\.pdf$/i.test(f.name) ? `<a class="btn small ok" href="#/process/${f.id}">معالجة تلقائية</a>` : ''}<button class="small ghost" data-import="${f.id}">استيراد JSON</button><button class="small ghost" data-del="${f.id}">حذف</button></td>
       </tr>`).join('') || '<tr><td colspan="7" class="muted">لا توجد ملفات بعد.</td></tr>'}
     </table></div>
     <input type="file" id="impFile" accept=".json,application/json" class="hidden">`;
@@ -217,6 +221,7 @@ async function viewFiles() {
   $('#upBtn').onclick = (e) => busy(e.target, async () => {
     const list = [...$('#up').files];
     if (!list.length) throw new Error('اختر ملفاً أولاً');
+    let lastId = null;
     for (const file of list) {
       $('#upLog').textContent = `جارٍ رفع ${file.name}…`;
       const fd = new FormData();
@@ -228,9 +233,11 @@ async function viewFiles() {
           fd.append('pages', doc.numPages);
         } catch { /* عدد الصفحات اختياري */ }
       }
-      await api('POST', '/api/admin/files', fd);
+      const r = await api('POST', '/api/admin/files', fd);
+      lastId = r.id;
     }
-    route();
+    if (list.length === 1 && /\.pdf$/i.test(list[0].name)) location.hash = '#/process/' + lastId;
+    else route();
   });
 
   let importTarget = null;
@@ -269,6 +276,264 @@ async function importBatches(fileId, list) {
   }
   log.innerHTML = `<div class="msg ${errors.length ? 'error' : 'ok'}">تم استيراد ${done} سؤالاً.${errors.length ? '<br>' + errors.map(esc).join('<br>') : ''}
     <br><a href="#/review${fileId !== '0' ? '?file_id=' + fileId : ''}">عرض تقرير الأسئلة</a></div>`;
+}
+
+// ---------- المعالجة التلقائية ----------
+const PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10] };
+const costOf = (model, tin, tout) => { const p = PRICES[model] || PRICES['claude-opus-5-5']; return (tin * p[0] + tout * p[1]) / 1e6; };
+const PAGES_PER_CALL = 3;
+let processing = null; // {fileId, stop}
+
+async function renderPageJpeg(doc, n) {
+  const page = await doc.getPage(n);
+  const v1 = page.getViewport({ scale: 1 });
+  const scale = Math.min(1400 / Math.max(v1.width, v1.height), 3);
+  const vp = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  return canvas.toDataURL('image/jpeg', 0.82).split(',')[1];
+}
+
+async function viewProcess(id) {
+  const [files, settings] = await Promise.all([api('GET', '/api/admin/files'), api('GET', '/api/admin/settings')]);
+  const f = files.find((x) => String(x.id) === String(id));
+  if (!f) { app.innerHTML = '<div class="msg error">الملف غير موجود</div>'; return; }
+  const running = processing && processing.fileId === f.id;
+  const done = f.pages && f.ai_next_page > f.pages;
+  app.innerHTML = `
+    <div class="row"><h1>معالجة تلقائية</h1><span class="spacer"></span><a class="btn ghost" href="#/files">رجوع للملفات</a></div>
+    <div class="card">
+      <h2>${esc(f.name)}</h2>
+      <p class="muted">${f.pages ?? '؟'} صفحة · ${f.question_count} سؤالاً محفوظاً من هذا الملف · المحرك: ${esc(settings.ai_model)}</p>
+      ${settings.ai_ready ? '' : '<div class="msg error">مفتاح Claude API غير مضاف بعد. أضفه في Cloudflare: Workers ← tahsili-center ← Settings ← Variables and Secrets، باسم ANTHROPIC_API_KEY ونوع Secret.</div>'}
+      <ol class="muted">
+        <li>يقرأ الموقع صفحات الملف (${PAGES_PER_CALL} صفحات كل مرة) ويستخرج الأسئلة ويتحقق من إجاباتها.</li>
+        <li>يقارن كل سؤال بذاكرة الأسئلة: المطابق يُحذف، والمشابه جداً يُعلَّم للمراجعة.</li>
+        <li>يعيد صياغة السؤال غير الواضح بصيغة سؤال و4 خيارات، ويحفظ النص الأصلي.</li>
+      </ol>
+      <p>التقدم: الصفحة <b id="pg">${Math.min(f.ai_next_page, f.pages || f.ai_next_page)}</b> من ${f.pages ?? '؟'} ·
+        التكلفة حتى الآن تقريباً <b id="cost">$${costOf(settings.ai_model, f.ai_tokens_in, f.ai_tokens_out).toFixed(2)}</b></p>
+      <div class="progress"><div id="bar" style="width:${f.pages ? Math.min(100, ((f.ai_next_page - 1) / f.pages) * 100) : 0}%"></div></div>
+      <div class="row" style="margin-top:1rem">
+        ${running ? '<button class="danger" id="stopBtn">إيقاف مؤقت</button>'
+          : `<button class="ok" id="goBtn" ${settings.ai_ready && !done ? '' : 'disabled'}>${f.ai_next_page > 1 ? 'متابعة المعالجة' : 'ابدأ المعالجة'}</button>`}
+        ${f.ai_next_page > 1 && !running ? '<button class="ghost" id="resetBtn">إعادة من الصفحة 1</button>' : ''}
+        <a class="btn" href="#/quick?file_id=${f.id}">ابدأ المراجعة سؤالاً سؤالاً</a>
+      </div>
+    </div>
+    <div class="card"><h2>النتيجة</h2>
+      <div class="stats" id="stats"></div>
+      <div id="plog" class="muted" style="max-height:260px;overflow:auto"></div>
+    </div>`;
+  const stats = processing && processing.fileId === f.id ? processing.stats : { found: 0, saved: 0, dup: 0, similar: 0, rephrased: 0 };
+  const showStats = () => {
+    if (!$('#stats')) return;
+    $('#stats').innerHTML = [['found', 'أسئلة مستخرجة'], ['saved', 'أسئلة جديدة حُفظت'], ['dup', 'مكرر حُذف'], ['similar', 'مشابه للمراجعة'], ['rephrased', 'أعيدت صياغته']]
+      .map(([k, l]) => `<div class="stat"><b>${stats[k]}</b><span>${l}</span></div>`).join('');
+  };
+  showStats();
+  const log = (m) => { const el = $('#plog'); if (el) el.insertAdjacentHTML('afterbegin', `<div>${esc(m)}</div>`); };
+  if ($('#stopBtn')) $('#stopBtn').onclick = (e) => { processing.stop = true; e.target.disabled = true; e.target.textContent = 'سيتوقف بعد الدفعة الحالية…'; };
+  if ($('#resetBtn')) $('#resetBtn').onclick = async (e) => {
+    if (!(await confirmBox('إعادة المعالجة من الصفحة الأولى؟ الأسئلة المحفوظة تبقى، والمكرر منها سيُحذف تلقائياً.'))) return;
+    busy(e.target, async () => { await api('POST', `/api/admin/files/${f.id}/ai-reset`); route(); });
+  };
+  if (!$('#goBtn')) return;
+  $('#goBtn').onclick = async () => {
+    processing = { fileId: f.id, stop: false, stats };
+    route();
+    try {
+      const doc = await openPdf('/files/doc/' + f.id);
+      let index = buildIndex(await api('GET', '/api/admin/questions/index'));
+      let page = f.ai_next_page;
+      let tin = f.ai_tokens_in, tout = f.ai_tokens_out;
+      while (page <= doc.numPages && !processing.stop) {
+        const last = Math.min(page + PAGES_PER_CALL - 1, doc.numPages);
+        log(`جارٍ قراءة الصفحات ${page}–${last}…`);
+        const pages = [];
+        for (let n = page; n <= last; n++) pages.push({ page: n, data: await renderPageJpeg(doc, n) });
+        const r = await api('POST', `/api/admin/files/${f.id}/ai-extract`, { pages });
+        tin += r.usage?.input_tokens || 0; tout += r.usage?.output_tokens || 0;
+        const toSave = [];
+        for (const q of r.questions) {
+          stats.found++;
+          const sim = findSimilar(index, q.text);
+          const simOrig = q.original_text ? findSimilar(index, q.original_text) : null;
+          const best = simOrig && simOrig.score > sim.score ? simOrig : sim;
+          if (best.level === 'exact') { stats.dup++; log(`ص${q.page}: مكرر مع ${best.match.code} — حُذف`); continue; }
+          if (best.level === 'high') { stats.similar++; Object.assign(q, { similar_to: best.match.id, similar_code: best.match.code, similarity: best.score }); }
+          if (q.original_text) stats.rephrased++;
+          toSave.push(q);
+        }
+        for (let i = 0; i < toSave.length; i += 10) {
+          const imp = await api('POST', `/api/admin/files/${f.id}/import`, { questions: toSave.slice(i, i + 10) });
+          stats.saved += imp.imported;
+        }
+        if (toSave.length) index = buildIndex(await api('GET', '/api/admin/questions/index'));
+        log(`الصفحات ${page}–${last}: ${r.questions.length} سؤالاً، حُفظ ${toSave.length}`);
+        page = last + 1;
+        if ($('#pg')) {
+          $('#pg').textContent = Math.min(page, doc.numPages);
+          $('#bar').style.width = Math.min(100, ((page - 1) / doc.numPages) * 100) + '%';
+          $('#cost').textContent = '$' + costOf(settings.ai_model, tin, tout).toFixed(2);
+        }
+        showStats();
+      }
+      const finished = page > doc.numPages;
+      processing = null;
+      if (location.hash === '#/process/' + f.id) { await route(); flash(finished ? 'اكتملت المعالجة. ابدأ المراجعة سؤالاً سؤالاً.' : 'تم الإيقاف المؤقت. يمكنك المتابعة لاحقاً من نفس الصفحة.', 'ok'); }
+      showStatsAfter(stats);
+    } catch (e) {
+      processing = null;
+      if (location.hash === '#/process/' + f.id) await route();
+      flash(e.message + ' — يمكنك الضغط على «متابعة المعالجة» لإكمال الباقي.');
+      showStatsAfter(stats);
+    }
+  };
+  function showStatsAfter(st) {
+    if (!$('#stats')) return;
+    $('#stats').innerHTML = [['found', 'أسئلة مستخرجة'], ['saved', 'أسئلة جديدة حُفظت'], ['dup', 'مكرر حُذف'], ['similar', 'مشابه للمراجعة'], ['rephrased', 'أعيدت صياغته']]
+      .map(([k, l]) => `<div class="stat"><b>${st[k]}</b><span>${l}</span></div>`).join('');
+  }
+}
+
+// ---------- المراجعة السريعة: سؤال بعد سؤال في مجموعات من 50 ----------
+async function viewQuick(params) {
+  const fid = params.get('file_id') || '';
+  const key = 'quick:' + fid;
+  let st = JSON.parse(sessionStorage.getItem(key) || 'null');
+  if (!st || params.get('fresh')) {
+    const ids = await api('GET', '/api/admin/questions/open-ids' + (fid ? '?file_id=' + fid : ''));
+    st = { ids, g: 0, i: 0, res: {} };
+    sessionStorage.setItem(key, JSON.stringify(st));
+    if (params.get('fresh')) { params.delete('fresh'); history.replaceState(null, '', '#/quick?' + params); }
+  }
+  const save = () => sessionStorage.setItem(key, JSON.stringify(st));
+  const groups = Math.ceil(st.ids.length / 50);
+  const head = `<div class="row"><h1>مراجعة سريعة</h1><span class="spacer"></span>
+    <a class="btn ghost" href="#/quick?${fid ? 'file_id=' + fid + '&' : ''}fresh=1">تحديث القائمة</a></div>`;
+  if (!st.ids.length) {
+    app.innerHTML = head + '<div class="card"><p>لا توجد أسئلة بانتظار المراجعة 🎉</p><a class="btn" href="#/files">رفع ملف جديد</a></div>';
+    return;
+  }
+  const group = st.ids.slice(st.g * 50, st.g * 50 + 50);
+  if (st.i >= group.length) {
+    const r = group.map((id) => st.res[id]);
+    const n = (k) => r.filter((x) => x === k).length;
+    app.innerHTML = head + `<div class="card center">
+      <h2>تمت المجموعة ${st.g + 1} من ${groups} ✓</h2>
+      <div class="stats"><div class="stat"><b>${n('approved')}</b><span>اعتُمد</span></div><div class="stat"><b>${n('rejected')}</b><span>رُفض</span></div><div class="stat"><b>${group.length - n('approved') - n('rejected')}</b><span>تُرك للمراجعة</span></div></div>
+      <div class="row" style="justify-content:center">
+        ${st.g + 1 < groups ? '<button class="ok" id="nextG">المجموعة التالية</button>' : '<p>انتهت كل المجموعات.</p>'}
+        <button class="ghost" id="again">إعادة هذه المجموعة</button>
+      </div></div>`;
+    if ($('#nextG')) $('#nextG').onclick = () => { st.g++; st.i = 0; save(); route(); };
+    $('#again').onclick = () => { st.i = 0; save(); route(); };
+    return;
+  }
+  const q = await api('GET', '/api/admin/questions/' + group[st.i]);
+  let chosen = q.final_answer_option_id || q.verified_answer_option_id || null;
+  const srcLetter = q.options.findIndex((o) => o.id === q.source_answer_option_id);
+  const verLetter = q.options.findIndex((o) => o.id === q.verified_answer_option_id);
+  app.innerHTML = head + `
+    <p class="muted">المجموعة ${st.g + 1} من ${groups} · السؤال <b>${st.i + 1}</b> من ${group.length}</p>
+    <div class="progress"><div style="width:${((st.i) / group.length) * 100}%"></div></div>
+    <div class="card quiz">
+      <div class="row"><b>${esc(q.code)}</b>${badge(q.status)}<span class="muted">${esc(q.subject || '')}${q.page ? ' · ص' + q.page : ''}</span></div>
+      ${q.issue ? `<div class="msg error">${esc(q.issue)}</div>` : ''}
+      <p class="qtext">${esc(q.text)}</p>
+      ${q.original_text ? `<details><summary class="muted">النص الأصلي قبل إعادة الصياغة</summary><p class="muted">${esc(q.original_text)}</p></details>` : ''}
+      ${q.image_key ? `<img class="qimg" src="/files/img/${esc(q.image_key)}" alt="">` : ''}
+      <div class="opts">${q.options.map((o, i) => `<button class="opt ${o.id === chosen ? 'picked' : ''}" data-o="${o.id}"><b>${LETTERS[i]}</b> <bdi dir="auto">${esc(o.text) || '<span class="muted">(فارغ)</span>'}</bdi></button>`).join('')}</div>
+      <p class="muted">إجابة الملف: ${srcLetter >= 0 ? LETTERS[srcLetter] : '—'} · التحقق: ${verLetter >= 0 ? LETTERS[verLetter] : '—'}${q.evidence ? ' · ' + esc(q.evidence) : ''}</p>
+      ${q.duplicates && q.duplicates.length ? `<p class="muted">مطابق لـ: ${q.duplicates.map((d) => esc(d.code)).join('، ')}</p>` : ''}
+      <div class="row">
+        <button class="ok" id="approve">اعتماد والتالي</button>
+        <button class="ghost" id="skip">تخطي</button>
+        <button class="danger" id="reject">رفض</button>
+        <span class="spacer"></span>
+        ${st.i > 0 ? '<button class="ghost" id="prev">السابق</button>' : ''}
+        <a class="btn ghost" id="edit" href="#/q/${q.id}">تعديل</a>
+      </div>
+    </div>`;
+  $$('.opt').forEach((b) => (b.onclick = () => { chosen = Number(b.dataset.o); $$('.opt').forEach((x) => x.classList.toggle('picked', x === b)); }));
+  const next = () => { st.i++; save(); route(); };
+  $('#approve').onclick = (e) => busy(e.target, async () => {
+    if (!chosen) throw new Error('اضغط على الإجابة الصحيحة أولاً');
+    await api('POST', `/api/admin/questions/${q.id}/quick`, { option_id: chosen, approve: true });
+    st.res[q.id] = 'approved'; next();
+  });
+  $('#reject').onclick = (e) => busy(e.target, async () => {
+    await api('POST', `/api/admin/questions/${q.id}/status`, { status: 'rejected', note: 'مراجعة سريعة' });
+    st.res[q.id] = 'rejected'; next();
+  });
+  $('#skip').onclick = next;
+  if ($('#prev')) $('#prev').onclick = () => { st.i--; save(); route(); };
+  $('#edit').onclick = () => { sessionStorage.setItem('reviewList', JSON.stringify(group)); sessionStorage.setItem('reviewBack', location.hash); };
+}
+
+// ---------- التدريب: سؤال سؤال حتى 50 ثم المجموعة التالية ----------
+async function viewPractice(params) {
+  const subject = params.get('subject') || '';
+  const g = Number(params.get('group') || 0);
+  const key = `practice:${subject}:${g}`;
+  let st = JSON.parse(sessionStorage.getItem(key) || 'null');
+  if (!st) {
+    const r = await api('GET', `/api/practice?group=${g}${subject ? '&subject=' + encodeURIComponent(subject) : ''}`);
+    st = { ...r, i: 0, score: 0, picked: null };
+    sessionStorage.setItem(key, JSON.stringify(st));
+  }
+  const save = () => sessionStorage.setItem(key, JSON.stringify(st));
+  const link = (grp, sub = subject) => `#/practice?group=${grp}${sub ? '&subject=' + encodeURIComponent(sub) : ''}`;
+  const head = `<div class="row"><h1>تدريب</h1><span class="spacer"></span>
+    <select id="sub"><option value="">كل المواد</option>${SUBJECTS.map((s) => `<option ${s === subject ? 'selected' : ''}>${s}</option>`).join('')}</select></div>`;
+  const bindSub = () => ($('#sub').onchange = (e) => { location.hash = link(0, e.target.value); });
+  if (!st.items.length) {
+    app.innerHTML = head + '<div class="card"><p>لا توجد أسئلة معتمدة للتدريب بعد.</p></div>';
+    bindSub();
+    return;
+  }
+  if (st.i >= st.items.length) {
+    app.innerHTML = head + `<div class="card center"><h2>تم ✓ المجموعة ${g + 1} من ${st.groups}</h2>
+      <p style="font-size:2rem"><b>${st.score}</b> / ${st.items.length}</p>
+      <div class="row" style="justify-content:center">
+        ${g + 1 < st.groups ? `<a class="btn ok" href="${link(g + 1)}">المجموعة التالية</a>` : ''}
+        <button class="ghost" id="again">إعادة المجموعة</button></div></div>`;
+    $('#again').onclick = () => { sessionStorage.removeItem(key); route(); };
+    bindSub();
+    return;
+  }
+  const q = st.items[st.i];
+  const answered = st.picked !== null;
+  app.innerHTML = head + `
+    <p class="muted">المجموعة ${g + 1} من ${st.groups} · السؤال <b>${st.i + 1}</b> من ${st.items.length} · الدرجة ${st.score}</p>
+    <div class="progress"><div style="width:${(st.i / st.items.length) * 100}%"></div></div>
+    <div class="card quiz">
+      <p class="muted">${esc(q.subject || '')}</p>
+      <p class="qtext">${esc(q.text)}</p>
+      ${q.image ? `<img class="qimg" src="${esc(q.image)}" alt="">` : ''}
+      <div class="opts">${q.options.map((o, i) => {
+        let cls = '';
+        if (answered && o.id === q.correct) cls = 'right';
+        else if (answered && o.id === st.picked) cls = 'wrong';
+        return `<button class="opt ${cls}" data-o="${o.id}" ${answered ? 'disabled' : ''}><b>${LETTERS[i]}</b> <bdi dir="auto">${esc(o.text)}</bdi></button>`;
+      }).join('')}</div>
+      ${answered ? `<div class="row"><b>${st.picked === q.correct ? '✓ إجابة صحيحة' : '✗ إجابة خاطئة'}</b><span class="spacer"></span>
+        <button class="ok" id="next">${st.i + 1 < st.items.length ? 'السؤال التالي' : 'إنهاء المجموعة'}</button></div>` : ''}
+    </div>`;
+  bindSub();
+  $$('.opt').forEach((b) => (b.onclick = () => {
+    if (st.picked !== null) return;
+    st.picked = Number(b.dataset.o);
+    if (st.picked === q.correct) st.score++;
+    save(); route();
+  }));
+  if ($('#next')) $('#next').onclick = () => { st.i++; st.picked = null; save(); route(); };
 }
 
 // ---------- المراجعة والبنك ----------
@@ -609,10 +874,16 @@ async function viewSettings() {
     <div class="card"><h2>رمز الدعوة للطلاب</h2>
       <p class="muted">أعطِ هذا الرمز لمن تريد أن يسجل كطالب. غيّره متى شئت لإيقاف التسجيل بالرمز القديم.</p>
       <div class="row"><code style="font-size:1.4rem" dir="ltr">${esc(s.invite_code)}</code><button class="ghost" id="newInv">رمز جديد</button></div></div>
+    <div class="card"><h2>محرك المعالجة التلقائية</h2>
+      <p>${s.ai_ready ? '<span class="badge approved">مفتاح Claude API مضاف</span>' : '<span class="badge needs_review">مفتاح Claude API غير مضاف</span>'}</p>
+      <p class="muted">يضاف المفتاح في Cloudflare فقط (Workers ← tahsili-center ← Settings ← Variables and Secrets ← اسم ANTHROPIC_API_KEY نوع Secret). لا تلصقه في أي محادثة.</p>
+      <label><span>النموذج</span><select id="aiModel">${s.ai_models.map((m) => `<option value="${m}" ${m === s.ai_model ? 'selected' : ''}>${m === 'claude-opus-5-5' ? 'Opus 5.5 (أدق، حوالي 1$ لملف 70 صفحة)' : 'Sonnet 5.5 (أرخص، حوالي 0.5$)'}</option>`).join('')}</select></label>
+    </div>
     <div class="table-wrap"><table><tr><th>الاسم</th><th>المستخدم</th><th>الدور</th><th>التسجيل</th><th></th></tr>
       ${s.users.map((u) => `<tr><td>${esc(u.display_name)}</td><td dir="ltr">${esc(u.username)}</td><td>${u.role === 'admin' ? 'مدير' : 'طالب'}</td><td class="muted">${fmtDate(u.created_at)}</td>
         <td>${u.role === 'student' ? `<button class="small ghost" data-del="${u.id}">حذف</button>` : ''}</td></tr>`).join('')}</table></div>`;
   $('#newInv').onclick = (e) => busy(e.target, async () => { await api('POST', '/api/admin/settings/invite'); route(); });
+  $('#aiModel').onchange = async (e) => { try { await api('PUT', '/api/admin/settings/ai-model', { model: e.target.value }); flash('تم حفظ النموذج', 'ok'); } catch (err) { flash(err.message); } };
   $$('[data-del]').forEach((b) => (b.onclick = async () => {
     if (!(await confirmBox('حذف حساب الطالب ونتائجه؟', 'حذف', true))) return;
     busy(b, async () => { await api('DELETE', '/api/admin/users/' + b.dataset.del); route(); });
