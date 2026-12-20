@@ -90,8 +90,61 @@ export function parseResponse(msg) {
   return { questions: data.questions || [], usage: msg.usage, model: msg.model };
 }
 
+// Gemini (الفئة المجانية): يُستخدم إذا أُضيف GEMINI_API_KEY في إعدادات Cloudflare
+export const GEMINI_DEFAULT_MODEL = 'gemini-flash-latest';
+
+export function buildGeminiRequest(pages, withSchema = true) {
+  const parts = [];
+  for (const p of pages) {
+    parts.push({ text: `صفحة ${p.page}:` });
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: p.data } });
+  }
+  parts.push({ text: 'استخرج وراجع كل الأسئلة في هذه الصفحات. أعد JSON فقط بالشكل {"questions":[...]} وفق الحقول المحددة.' });
+  const generationConfig = { responseMimeType: 'application/json', temperature: 0.2 };
+  if (withSchema) generationConfig.responseJsonSchema = EXTRACT_SCHEMA;
+  return {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT + '\nالحقول لكل سؤال: ' + EXTRACT_SCHEMA.properties.questions.items.required.join(', ') }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig,
+  };
+}
+
+export function parseGeminiResponse(data) {
+  const c = data.candidates && data.candidates[0];
+  if (!c) throw new Error('رفض Gemini معالجة هذه الصفحات');
+  if (c.finishReason === 'MAX_TOKENS') throw new Error('الرد أطول من المسموح؛ قلل عدد الصفحات في الدفعة');
+  const text = (c.content?.parts || []).map((x) => x.text || '').join('');
+  const parsed = JSON.parse(text.replace(/^```json\s*|```$/g, ''));
+  const qs = (parsed.questions || []).map((q) => ({
+    page: q.page, subject: q.subject, topic: q.topic || '', difficulty: q.difficulty || 'متوسط', text: q.text || '',
+    options: q.options || [], source_answer: q.source_answer ?? null, verified_answer: q.verified_answer ?? null,
+    evidence: q.evidence ?? null, reference: q.reference ?? null, confidence: typeof q.confidence === 'number' ? q.confidence : 0.5,
+    has_figure: !!q.has_figure, issue: q.issue ?? null, rephrased_text: q.rephrased_text ?? null,
+  }));
+  const u = data.usageMetadata || {};
+  return { questions: qs, usage: { input_tokens: u.promptTokenCount || 0, output_tokens: u.candidatesTokenCount || 0 } };
+}
+
+async function extractGemini(env, pages) {
+  const model = env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
+  const base = env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com';
+  const call = (withSchema) => fetch(`${base}/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+    body: JSON.stringify(buildGeminiRequest(pages, withSchema)),
+  });
+  let res = await call(true);
+  if (res.status === 400) res = await call(false); // نماذج لا تدعم المخطط: نكتفي بطلب JSON
+  if (res.status === 429) throw new Error('انتهت الحصة المجانية لـ Gemini مؤقتاً؛ انتظر دقيقة ثم اضغط «متابعة المعالجة»');
+  if (!res.ok) throw new Error(`خطأ من Gemini (${res.status})`);
+  return { ...parseGeminiResponse(await res.json()), model };
+}
+
+export const aiProvider = (env) => (env.GEMINI_API_KEY ? 'gemini' : env.ANTHROPIC_API_KEY ? 'claude' : null);
+
 export async function extractPages(env, pages, model) {
-  if (!env.ANTHROPIC_API_KEY) throw new Error('مفتاح Claude API غير مضاف في إعدادات الموقع (ANTHROPIC_API_KEY)');
+  if (env.GEMINI_API_KEY) return extractGemini(env, pages);
+  if (!env.ANTHROPIC_API_KEY) throw new Error('لم يُضف مفتاح Gemini (GEMINI_API_KEY) في إعدادات Cloudflare');
   // طلب غير متدفق: أخف على حد وقت المعالج في خطة Workers المجانية (انتظار الشبكة لا يُحتسب)
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, baseURL: env.ANTHROPIC_BASE_URL || undefined, timeout: 9 * 60 * 1000, maxRetries: 1 });
   return parseResponse(await client.beta.messages.create(buildRequest(pages, model)));

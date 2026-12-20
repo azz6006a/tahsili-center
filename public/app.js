@@ -97,6 +97,10 @@ function parseHash() {
 
 async function route() {
   try {
+    if (parseHash().parts[0] === 'contribute') {
+      if (!ME) { const r = await api('GET', '/api/me'); ME = r.user; }
+      return viewContribute(parseHash().params);
+    }
     if (!ME) {
       const r = await api('GET', '/api/me');
       ME = r.user;
@@ -280,7 +284,7 @@ async function importBatches(fileId, list) {
 
 // ---------- المعالجة التلقائية ----------
 const PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10] };
-const costOf = (model, tin, tout) => { const p = PRICES[model] || PRICES['claude-opus-5-5']; return (tin * p[0] + tout * p[1]) / 1e6; };
+const costOf = (model, tin, tout) => { if (/gemini/.test(model)) return 0; const p = PRICES[model] || PRICES['claude-opus-5-5']; return (tin * p[0] + tout * p[1]) / 1e6; };
 const PAGES_PER_CALL = 3;
 let processing = null; // {fileId, stop}
 
@@ -309,8 +313,8 @@ async function viewProcess(id) {
     <div class="row"><h1>معالجة تلقائية</h1><span class="spacer"></span><a class="btn ghost" href="#/files">رجوع للملفات</a></div>
     <div class="card">
       <h2>${esc(f.name)}</h2>
-      <p class="muted">${f.pages ?? '؟'} صفحة · ${f.question_count} سؤالاً محفوظاً من هذا الملف · المحرك: ${esc(settings.ai_model)}</p>
-      ${settings.ai_ready ? '' : '<div class="msg error">مفتاح Claude API غير مضاف بعد. أضفه في Cloudflare: Workers ← tahsili-center ← Settings ← Variables and Secrets، باسم ANTHROPIC_API_KEY ونوع Secret.</div>'}
+      <p class="muted">${f.pages ?? '؟'} صفحة · ${f.question_count} سؤالاً محفوظاً من هذا الملف · المحرك: ${settings.ai_provider === 'gemini' ? 'Gemini (مجاني)' : esc(settings.ai_model)}</p>
+      ${settings.ai_ready ? '' : '<div class="msg error">مفتاح Gemini المجاني غير مضاف بعد. أضفه في Cloudflare: Workers ← tahsili-center ← Settings ← Variables and Secrets، باسم GEMINI_API_KEY ونوع Secret.</div>'}
       <ol class="muted">
         <li>يقرأ الموقع صفحات الملف (${PAGES_PER_CALL} صفحات كل مرة) ويستخرج الأسئلة ويتحقق من إجاباتها.</li>
         <li>يقارن كل سؤال بذاكرة الأسئلة: المطابق يُحذف، والمشابه جداً يُعلَّم للمراجعة.</li>
@@ -358,6 +362,7 @@ async function viewProcess(id) {
         const pages = [];
         for (let n = page; n <= last; n++) pages.push({ page: n, data: await renderPageJpeg(doc, n) });
         const r = await api('POST', `/api/admin/files/${f.id}/ai-extract`, { pages });
+        if (r.model && /gemini/.test(r.model)) settings.ai_model = r.model;
         tin += r.usage?.input_tokens || 0; tout += r.usage?.output_tokens || 0;
         const toSave = [];
         for (const q of r.questions) {
@@ -444,6 +449,7 @@ async function viewQuick(params) {
     <p class="muted">المجموعة ${st.g + 1} من ${groups} · السؤال <b>${st.i + 1}</b> من ${group.length}</p>
     <div class="progress"><div style="width:${((st.i) / group.length) * 100}%"></div></div>
     <div class="card quiz">
+      ${(() => { const l = (q.log || []).find((x) => x.action === 'import'); const a = l && l.after_json ? JSON.parse(l.after_json) : {}; return a.contributor ? `<p class="muted">أضافه: ${esc(a.contributor)}${a.source ? ' · ' + esc(a.source) : ''}</p>` : ''; })()}
       <div class="row"><b>${esc(q.code)}</b>${badge(q.status)}<span class="muted">${esc(q.subject || '')}${q.page ? ' · ص' + q.page : ''}</span></div>
       ${q.issue ? `<div class="msg error">${esc(q.issue)}</div>` : ''}
       <p class="qtext">${esc(q.text)}</p>
@@ -534,6 +540,87 @@ async function viewPractice(params) {
     save(); route();
   }));
   if ($('#next')) $('#next').onclick = () => { st.i++; st.picked = null; save(); route(); };
+}
+
+// ---------- إضافة أسئلة من أي شخص (برمز المساهمة) ----------
+const CONTRIB_PROMPT = `أرفقت لك ملف أسئلة اختبار التحصيلي (رياضيات، فيزياء، كيمياء، أحياء).
+استخرج كل أسئلة الاختيار من متعدد الموجودة فيه، وأعدها في كتلة كود JSON واحدة فقط بهذا الشكل بالضبط:
+
+{"questions":[{"page":1,"subject":"الرياضيات","topic":"الموضوع","text":"نص السؤال","options":["أ","ب","ج","د"],"answer":"ب","verified_answer":"ب","evidence":"سطر يبرهن الإجابة","issue":null}]}
+
+القواعد:
+- subject واحدة من: الرياضيات، الفيزياء، الكيمياء، الأحياء.
+- انسخ نص السؤال والخيارات كما هي، وصحح اتجاه الرموز الرياضية، واكتب الصيغ بالرموز (² √) لا بـ LaTeX.
+- إذا كان نص السؤال غير واضح فأعد صياغته بوضوح دون تغيير المعنى، واكتب في issue: "أعيدت الصياغة".
+- options أربعة خيارات بترتيب أ ب ج د. الخيار الفارغ اكتبه "" ولا تخترع خياراً.
+- answer: حرف الإجابة كما في الملف (أ/ب/ج/د) أو null.
+- verified_answer: حلّ السؤال بنفسك واكتب حرف الإجابة الصحيحة، أو null إذا لم تكن متأكداً. لا تخمّن.
+- evidence: سطر يبرهن الإجابة.
+- issue: أي مشكلة (نص ناقص، يعتمد على رسم، تعارض بين إجابة الملف وحلك) أو null.
+- تجاهل الغلاف والإعلانات. إذا كان الملف طويلاً فأكمل حتى آخر سؤال ولو على أكثر من رد.`;
+
+function extractJson(text) {
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]);
+  const chunks = fenced.length ? fenced : [text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)];
+  const out = [];
+  for (const c of chunks) {
+    try {
+      const d = JSON.parse(c.trim());
+      out.push(...(Array.isArray(d) ? d : d.questions || []));
+    } catch { /* نتجاهل الكتل غير الصالحة */ }
+  }
+  return out;
+}
+
+function viewContribute(params) {
+  renderNav();
+  const saved = JSON.parse(localStorage.getItem('contrib') || '{}');
+  app.innerHTML = `
+    <h1>إضافة أسئلة للمكتبة</h1>
+    <div class="card">
+      <h2>الطريقة</h2>
+      <ol>
+        <li>افتح Claude (claude.ai أو التطبيق) وارفع ملف الأسئلة PDF.</li>
+        <li>اضغط «نسخ النص» تحت، والصقه لـ Claude مع الملف وأرسل.</li>
+        <li>انسخ رد Claude كاملاً والصقه في المربع الأخير، ثم اضغط «إرسال».</li>
+      </ol>
+      <p class="muted">الأسئلة المكررة تُحذف تلقائياً، والباقي يراجعه صاحب المنصة قبل أن يظهر للطلاب.</p>
+    </div>
+    <div class="card">
+      <div class="row"><h2>النص الجاهز لـ Claude</h2><span class="spacer"></span><button id="copyP">نسخ النص</button></div>
+      <pre class="prompt">${esc(CONTRIB_PROMPT)}</pre>
+    </div>
+    <form class="card" id="cf">
+      <label><span>رمز المساهمة</span><input name="code" required dir="ltr" value="${esc(params.get('code') || saved.code || '')}"></label>
+      <label><span>اسمك</span><input name="name" required value="${esc(saved.name || '')}"></label>
+      <label><span>اسم الملف أو مصدره</span><input name="source" placeholder="مثال: تجميع أبدع - السبت"></label>
+      <label><span>رد Claude (الصقه هنا كاملاً)</span><textarea name="reply" rows="8" required dir="auto"></textarea></label>
+      <button class="ok" id="send">إرسال</button>
+      <div id="cLog"></div>
+    </form>`;
+  $('#copyP').onclick = async (e) => {
+    try { await navigator.clipboard.writeText(CONTRIB_PROMPT); e.target.textContent = 'تم النسخ ✓'; }
+    catch { flash('انسخ النص يدوياً بالضغط المطول'); }
+  };
+  $('#cf').onsubmit = (e) => {
+    e.preventDefault();
+    busy($('#send'), async () => {
+      const f = Object.fromEntries(new FormData(e.target));
+      const list = extractJson(f.reply);
+      if (!list.length) throw new Error('ما لقيت أسئلة في النص. تأكد أنك نسخت رد Claude كاملاً (الجزء اللي فيه { "questions" ...).');
+      localStorage.setItem('contrib', JSON.stringify({ code: f.code, name: f.name }));
+      let done = 0;
+      const errors = [];
+      for (let i = 0; i < list.length; i += 10) {
+        const r = await api('POST', '/api/contribute', { code: f.code, name: f.name, source: f.source, questions: list.slice(i, i + 10) });
+        done += r.imported;
+        errors.push(...r.errors);
+        $('#cLog').innerHTML = `<div class="msg info">تم إرسال ${done} من ${list.length}…</div>`;
+      }
+      $('#cLog').innerHTML = `<div class="msg ok">شكراً! وصل ${done} سؤالاً للمراجعة.${errors.length ? '<br>' + errors.map(esc).join('<br>') : ''}</div>`;
+      e.target.reply.value = '';
+    });
+  };
 }
 
 // ---------- المراجعة والبنك ----------
@@ -874,14 +961,20 @@ async function viewSettings() {
     <div class="card"><h2>رمز الدعوة للطلاب</h2>
       <p class="muted">أعطِ هذا الرمز لمن تريد أن يسجل كطالب. غيّره متى شئت لإيقاف التسجيل بالرمز القديم.</p>
       <div class="row"><code style="font-size:1.4rem" dir="ltr">${esc(s.invite_code)}</code><button class="ghost" id="newInv">رمز جديد</button></div></div>
+    <div class="card"><h2>رابط إضافة الأسئلة</h2>
+      <p class="muted">أرسل هذا الرابط لأي شخص عنده Claude ليضيف ملفات أسئلة. ما يضيفه يصلك في «مراجعة سريعة» ولا يظهر للطلاب إلا بعد موافقتك. غيّر الرمز لإيقاف الرابط القديم.</p>
+      <p dir="ltr"><code id="cLink">${esc(location.origin + '/#/contribute?code=' + s.contrib_code)}</code></p>
+      <div class="row"><button id="copyC">نسخ الرابط</button><button class="ghost" id="newC">رمز جديد</button></div></div>
     <div class="card"><h2>محرك المعالجة التلقائية</h2>
-      <p>${s.ai_ready ? '<span class="badge approved">مفتاح Claude API مضاف</span>' : '<span class="badge needs_review">مفتاح Claude API غير مضاف</span>'}</p>
-      <p class="muted">يضاف المفتاح في Cloudflare فقط (Workers ← tahsili-center ← Settings ← Variables and Secrets ← اسم ANTHROPIC_API_KEY نوع Secret). لا تلصقه في أي محادثة.</p>
-      <label><span>النموذج</span><select id="aiModel">${s.ai_models.map((m) => `<option value="${m}" ${m === s.ai_model ? 'selected' : ''}>${m === 'claude-opus-5-5' ? 'Opus 5.5 (أدق، حوالي 1$ لملف 70 صفحة)' : 'Sonnet 5.5 (أرخص، حوالي 0.5$)'}</option>`).join('')}</select></label>
+      <p>${s.ai_provider === 'gemini' ? '<span class="badge approved">Gemini المجاني مفعّل</span>' : s.ai_ready ? '<span class="badge approved">Claude API مفعّل</span>' : '<span class="badge needs_review">لم يُضف مفتاح بعد</span>'}</p>
+      <p class="muted">يضاف المفتاح في Cloudflare فقط (Workers ← tahsili-center ← Settings ← Variables and Secrets ← اسم GEMINI_API_KEY نوع Secret). لا تلصقه في أي محادثة.</p>
+      <label class="${s.ai_provider === 'claude' ? '' : 'hidden'}"><span>النموذج</span><select id="aiModel">${s.ai_models.map((m) => `<option value="${m}" ${m === s.ai_model ? 'selected' : ''}>${m === 'claude-opus-5-5' ? 'Opus 5.5 (أدق، حوالي 1$ لملف 70 صفحة)' : 'Sonnet 5.5 (أرخص، حوالي 0.5$)'}</option>`).join('')}</select></label>
     </div>
     <div class="table-wrap"><table><tr><th>الاسم</th><th>المستخدم</th><th>الدور</th><th>التسجيل</th><th></th></tr>
       ${s.users.map((u) => `<tr><td>${esc(u.display_name)}</td><td dir="ltr">${esc(u.username)}</td><td>${u.role === 'admin' ? 'مدير' : 'طالب'}</td><td class="muted">${fmtDate(u.created_at)}</td>
         <td>${u.role === 'student' ? `<button class="small ghost" data-del="${u.id}">حذف</button>` : ''}</td></tr>`).join('')}</table></div>`;
+  $('#copyC').onclick = async (e) => { try { await navigator.clipboard.writeText($('#cLink').textContent); e.target.textContent = 'تم النسخ ✓'; } catch { flash('انسخ الرابط يدوياً'); } };
+  $('#newC').onclick = (e) => busy(e.target, async () => { if (await confirmBox('إنشاء رمز جديد؟ الرابط القديم سيتوقف.')) { await api('POST', '/api/admin/settings/contrib'); route(); } });
   $('#newInv').onclick = (e) => busy(e.target, async () => { await api('POST', '/api/admin/settings/invite'); route(); });
   $('#aiModel').onchange = async (e) => { try { await api('PUT', '/api/admin/settings/ai-model', { model: e.target.value }); flash('تم حفظ النموذج', 'ok'); } catch (err) { flash(err.message); } };
   $$('[data-del]').forEach((b) => (b.onclick = async () => {

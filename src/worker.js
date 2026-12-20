@@ -1,5 +1,5 @@
 import { normalizeArabic, parseImport, generateForms, answerKey, grade, shuffle, cryptoRandom, LETTERS } from './lib.js';
-import { extractPages, toImport, DEFAULT_MODEL, ALLOWED_MODELS } from './ai.js';
+import { extractPages, toImport, aiProvider, DEFAULT_MODEL, ALLOWED_MODELS } from './ai.js';
 
 // ---------- أدوات عامة ----------
 const json = (data, status = 200, headers = {}) =>
@@ -183,7 +183,38 @@ on('GET', '/api/admin/settings', 'admin', async ({ env }) => {
   const inv = await env.DB.prepare("SELECT value FROM settings WHERE key = 'invite_code'").first();
   const { results: users } = await env.DB.prepare('SELECT id, username, display_name, role, created_at FROM users ORDER BY id').all();
   const model = await env.DB.prepare("SELECT value FROM settings WHERE key = 'ai_model'").first();
-  return json({ invite_code: inv ? inv.value : '', users, ai_model: model ? model.value : DEFAULT_MODEL, ai_models: ALLOWED_MODELS, ai_ready: !!env.ANTHROPIC_API_KEY });
+  let contrib = await env.DB.prepare("SELECT value FROM settings WHERE key = 'contrib_code'").first();
+  if (!contrib) {
+    contrib = { value: randomToken(6).slice(0, 8) };
+    await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('contrib_code', ?)").bind(contrib.value).run();
+  }
+  return json({ contrib_code: contrib.value, invite_code: inv ? inv.value : '', users, ai_model: model ? model.value : DEFAULT_MODEL, ai_models: ALLOWED_MODELS, ai_ready: !!aiProvider(env), ai_provider: aiProvider(env) });
+});
+
+on('POST', '/api/admin/settings/contrib', 'admin', async ({ env }) => {
+  const code = randomToken(6).slice(0, 8);
+  await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('contrib_code', ?)").bind(code).run();
+  return json({ contrib_code: code });
+});
+
+// مساهمة أسئلة من أي شخص يملك رمز المساهمة (بلا حساب). لا يُعتمد شيء تلقائياً؛ كل الأسئلة تنتظر مراجعة المدير.
+on('POST', '/api/contribute', null, async ({ req, env }) => {
+  const b = await body(req);
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'contrib_code'").first();
+  if (!row || !b.code || !timingSafeEqual(String(b.code).trim(), row.value)) return fail('رمز المساهمة غير صحيح', 403);
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (!name) return fail('اكتب اسمك');
+  const source = String(b.source || '').trim().slice(0, 120) || null;
+  const { questions, errors } = parseImport({ questions: Array.isArray(b.questions) ? b.questions : [] });
+  if (!questions.length) return fail('لا توجد أسئلة صالحة في النص');
+  if (questions.length > 10) return fail('أرسل 10 أسئلة كحد أقصى في الطلب الواحد');
+  for (const q of questions) {
+    q.text = q.text.slice(0, 2000);
+    q.options = q.options.slice(0, 6).map((o) => o.slice(0, 500));
+    q.originalText = null; q.similarTo = null;
+  }
+  await importQuestions(env, null, null, questions, { contributor: name, source });
+  return json({ imported: questions.length, errors });
 });
 
 on('PUT', '/api/admin/settings/ai-model', 'admin', async ({ req, env }) => {
@@ -264,15 +295,7 @@ on('DELETE', '/api/admin/files/:id', 'admin', async ({ env, params }) => {
   return json({ ok: true });
 });
 
-// استيراد دفعة أسئلة مستخرجة (حتى 10 أسئلة في الطلب لاحترام حدود الخطة المجانية)
-on('POST', '/api/admin/files/:id/import', 'admin', async ({ req, env, params, user }) => {
-  const fileId = params.id === '0' ? null : Number(params.id);
-  if (fileId) {
-    const f = await env.DB.prepare('SELECT id FROM files WHERE id = ?').bind(fileId).first();
-    if (!f) return fail('الملف غير موجود', 404);
-  }
-  const { questions, errors } = parseImport(await body(req));
-  if (questions.length > 10) return fail('أرسل 10 أسئلة كحد أقصى في الطلب الواحد');
+async function importQuestions(env, userId, fileId, questions, extra = {}) {
   const stmts = [];
   for (const q of questions) {
     const norm = normalizeArabic(q.text);
@@ -298,10 +321,22 @@ on('POST', '/api/admin/files/:id/import', 'admin', async ({ req, env, params, us
     ).bind(q.sourceIndex ?? -1, q.verifiedIndex ?? -1, final ?? -1));
     stmts.push(env.DB.prepare(
       "INSERT INTO question_log (question_id, user_id, action, after_json) VALUES ((SELECT MAX(id) FROM questions), ?, 'import', ?)"
-    ).bind(user.id, JSON.stringify({ file_id: fileId, page: q.page })));
+    ).bind(userId, JSON.stringify({ file_id: fileId, page: q.page, ...extra })));
   }
   if (fileId) stmts.push(env.DB.prepare("UPDATE files SET status = 'extracted' WHERE id = ?").bind(fileId));
   if (stmts.length) await env.DB.batch(stmts);
+}
+
+// استيراد دفعة أسئلة مستخرجة (حتى 10 أسئلة في الطلب لاحترام حدود الخطة المجانية)
+on('POST', '/api/admin/files/:id/import', 'admin', async ({ req, env, params, user }) => {
+  const fileId = params.id === '0' ? null : Number(params.id);
+  if (fileId) {
+    const f = await env.DB.prepare('SELECT id FROM files WHERE id = ?').bind(fileId).first();
+    if (!f) return fail('الملف غير موجود', 404);
+  }
+  const { questions, errors } = parseImport(await body(req));
+  if (questions.length > 10) return fail('أرسل 10 أسئلة كحد أقصى في الطلب الواحد');
+  await importQuestions(env, user.id, fileId, questions);
   return json({ imported: questions.length, errors });
 });
 
