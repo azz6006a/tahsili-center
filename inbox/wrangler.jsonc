@@ -1,0 +1,9 @@
+{
+  // عامل صغير يستقبل ملفات PDF من صفحة «ارفع ملف» ويحفظها في KV تحت inbox/
+  "name": "tahsili-inbox",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "kv_namespaces": [
+    { "binding": "FILES", "id": "9eee8f2bb91b4ae59910a1a5bbab6528" }
+  ]
+}

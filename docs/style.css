@@ -27,3 +27,4 @@ progress{width:100%}table{width:100%;border-collapse:collapse;background:#fff}td
 .book .key{font-size:1.05rem;margin:8px 0 4px;line-height:1.6}
 header{background:#2b4a8b}.p{background:#2b4a8b}nav{grid-template-columns:repeat(5,1fr)}nav a[aria-current]{color:#1d3566}
 .num{background:#1d3566}.tag{display:inline-block;background:#eef2fb;border-radius:99px;padding:0 10px;margin-left:6px}
+nav{grid-template-columns:repeat(6,1fr)}input{display:block;width:100%;font:inherit;margin:6px 0;padding:9px 12px;border:1px solid #cfcabd;border-radius:9px;background:#fff}
