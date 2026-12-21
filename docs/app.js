@@ -74,20 +74,27 @@ const a=link(v.url,"فتح في يوتيوب","s",c);a.target="_blank";a.rel="no
 // رفع ملف PDF بدون تسجيل؛ يُحفظ عند Cloudflare ويُعالج يوميًّا الساعة 6 صباحًا
 const INBOX="https://tahsili-inbox.tahsili-center.workers.dev/upload";
 function upload(){el("h2","","ارفع ملف أسئلة");el("p","","عندك ملف أسئلة تحصيلي؟ ارفعه هنا وبنضيف أسئلته للموقع بعد التحقق منها وحذف المكرر. ما يحتاج إيميل ولا تسجيل.");
-el("p","s","ملف PDF فقط، وحجمه أقل من 20 ميجا. الأسئلة الجديدة تظهر في الموقع عادة في اليوم التالي.");
+el("p","s","ملف PDF فقط، وحجمه حتى 100 ميجا. الأسئلة الجديدة تظهر في الموقع عادة في اليوم التالي.");
 const c=el("div","c"),f=el("input","",null,c);f.type="file";f.accept="application/pdf,.pdf";
 const note=el("input","",null,c);note.placeholder="ملاحظة (اختياري): اسم الملزمة أو المادة";note.maxLength=200;
 const go=el("button","p","رفع الملف",c),pr=el("progress","",null,c),msg=el("p","",null,c);pr.hidden=true;
 go.onclick=()=>{const file=f.files[0];if(!file){msg.textContent="اختر ملف PDF أول.";return}
 if(!/\.pdf$/i.test(file.name)&&file.type!=="application/pdf"){msg.textContent="الملف لازم يكون PDF.";return}
-if(file.size>20*1024*1024){msg.textContent="الملف أكبر من 20 ميجا.";return}
+if(file.size>100*1024*1024){msg.textContent="الملف أكبر من 100 ميجا.";return}
+const PART=8*1024*1024,N=Math.max(1,Math.ceil(file.size/PART)),id=[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,"0")).join("");
+go.disabled=true;pr.hidden=false;pr.max=file.size;pr.value=0;msg.textContent="جاري الرفع…";
+const fail=t=>{go.disabled=false;msg.textContent="❌ "+t};
+const send=(k,tries)=>{const chunk=file.slice(k*PART,Math.min(file.size,(k+1)*PART));
 const x=new XMLHttpRequest();x.open("POST",INBOX);x.setRequestHeader("Content-Type","application/pdf");
 x.setRequestHeader("X-File-Name",encodeURIComponent(file.name));x.setRequestHeader("X-Note",encodeURIComponent(note.value));
-go.disabled=true;pr.hidden=false;pr.value=0;msg.textContent="جاري الرفع…";
-x.upload.onprogress=e=>{if(e.lengthComputable){pr.max=e.total;pr.value=e.loaded}};
-x.onload=()=>{go.disabled=false;let r={};try{r=JSON.parse(x.responseText)}catch(e){}
-if(x.status===200){msg.textContent="✅ "+(r.message||"تم استلام الملف");f.value="";note.value=""}else msg.textContent="❌ "+(r.message||"تعذر الرفع، جرّب مرة ثانية.")};
-x.onerror=()=>{go.disabled=false;msg.textContent="❌ تعذر الاتصال، تأكد من الإنترنت وجرّب مرة ثانية."};x.send(file)}}
+x.setRequestHeader("X-Upload-Id",id);x.setRequestHeader("X-Part",String(k));x.setRequestHeader("X-Parts",String(N));x.setRequestHeader("X-Size",String(file.size));
+x.upload.onprogress=e=>{if(e.lengthComputable)pr.value=k*PART+e.loaded};
+if(N>1)msg.textContent="جاري الرفع… الجزء "+(k+1)+" من "+N;
+x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch(e){}
+if(x.status===200){if(k+1<N)return send(k+1,0);go.disabled=false;pr.value=file.size;msg.textContent="✅ "+(r.message||"تم استلام الملف");f.value="";note.value=""}
+else if(x.status>=500&&tries<2)setTimeout(()=>send(k,tries+1),2000);else fail(r.message||"تعذر الرفع، جرّب مرة ثانية.")};
+x.onerror=()=>{if(tries<2)setTimeout(()=>send(k,tries+1),2000);else fail("تعذر الاتصال، تأكد من الإنترنت وجرّب مرة ثانية.")};x.send(chunk)};
+send(0,0)}}
 async function route(){if(groups===null)return;const h=location.hash.slice(1);m.textContent="";scrollTo(0,0);
 const tab=["exam","review","booklet","videos","upload"].includes(h)?h:"home";
 document.querySelectorAll("nav a").forEach(a=>a.hash==="#"+tab?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
