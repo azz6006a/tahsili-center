@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""إضافة أسئلة جديدة للموقع بنظام المجموعات الكاملة (50 سؤالاً).
+"""إضافة أسئلة جديدة للموقع: كل مادة في مجموعاتها، وكل مجموعة حتى 50 سؤالاً.
 
 الاستخدام:  python3 tools/add_questions.py new.json [--root .]
 - new.json: قائمة أسئلة بنفس صيغة docs/data/gN.json (id, d, t, q, o, a, e, src).
-- يحذف المكرر (نفس نص السؤال) مقابل المنشور والمنتظر.
-- يكمل المجموعة المفتوحة (الأخيرة الناقصة) حتى 50 أولاً.
-- ثم يبني مجموعات كاملة جديدة، 50 لكل مجموعة.
-- الباقي (أقل من 50) يُحفظ في data/pending.json خارج الموقع المنشور،
-  ويدخل مع الدفعة القادمة.
+- يحذف المكرر (نفس نص السؤال) مقابل المنشور.
+- يكمل آخر مجموعة ناقصة في مادة السؤال، ثم يفتح مجموعة جديدة للمادة نفسها.
+- في index.json: group رقم الملف، وd المادة، وn رقم المجموعة داخل مادتها.
 """
 import json, re, sys, pathlib
 
 SIZE = 50
+SUBJECTS = ["الرياضيات", "الفيزياء", "الكيمياء", "الأحياء"]
 
 def norm(s):
     return re.sub(r"\s+", " ", s).strip()
@@ -29,15 +28,12 @@ def main():
     new = load(pathlib.Path(args[0]), [])
     data = root / "docs" / "data"
     index = load(data / "index.json", [])
-    pending_p = root / "data" / "pending.json"
-    pending = load(pending_p, [])
 
-    seen = set()
-    for g in index:
-        for q in load(data / g["file"], []):
-            seen.add(norm(q["q"]))
-    seen |= {norm(q["q"]) for q in pending}
+    bad = sorted({q["d"] for q in new} - set(SUBJECTS))
+    if bad:
+        sys.exit(f"مادة غير معروفة: {bad}")
 
+    seen = {norm(q["q"]) for g in index for q in load(data / g["file"], [])}
     fresh, dup = [], 0
     for q in new:
         k = norm(q["q"])
@@ -47,27 +43,29 @@ def main():
         seen.add(k)
         fresh.append(q)
 
-    pool = pending + fresh
-    filled = 0
-    if index and index[-1]["count"] < SIZE and pool:
-        g = index[-1]
-        qs = load(data / g["file"], [])
-        take, pool = pool[:SIZE - len(qs)], pool[SIZE - len(qs):]
-        qs += take
-        save(data / g["file"], qs)
-        g["count"] = len(qs)
-        filled = len(take)
-
     created = 0
-    while len(pool) >= SIZE:
-        n = (index[-1]["group"] + 1) if index else 1
-        chunk, pool = pool[:SIZE], pool[SIZE:]
-        save(data / f"g{n}.json", chunk)
-        index.append({"group": n, "file": f"g{n}.json", "count": SIZE})
-        created += 1
+    for d in SUBJECTS:
+        pool = [q for q in fresh if q["d"] == d]
+        mine = [g for g in index if g["d"] == d]
+        if pool and mine and mine[-1]["count"] < SIZE:
+            g = mine[-1]
+            qs = load(data / g["file"], [])
+            room = SIZE - len(qs)
+            qs, pool = qs + pool[:room], pool[room:]
+            save(data / g["file"], qs)
+            g["count"] = len(qs)
+        n = len(mine)
+        while pool:
+            chunk, pool = pool[:SIZE], pool[SIZE:]
+            num = max((g["group"] for g in index), default=0) + 1
+            n += 1
+            save(data / f"g{num}.json", chunk)
+            index.append({"group": num, "file": f"g{num}.json", "count": len(chunk), "d": d, "n": n})
+            created += 1
 
     save(data / "index.json", index)
-    save(pending_p, pool)
-    print(f"جديد: {len(fresh)} | مكرر محذوف: {dup} | أُكملت المجموعة المفتوحة بـ {filled} | مجموعات جديدة كاملة: {created} | في الانتظار: {len(pool)}")
+    print(f"جديد: {len(fresh)} | مكرر محذوف: {dup} | مجموعات جديدة: {created}")
+    for d in SUBJECTS:
+        print(d, sum(g["count"] for g in index if g["d"] == d))
 
 main()

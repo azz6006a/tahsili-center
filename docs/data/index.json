@@ -2,16 +2,36 @@
  {
   "group": 1,
   "file": "g1.json",
-  "count": 50
+  "count": 41,
+  "d": "الرياضيات",
+  "n": 1
  },
  {
   "group": 2,
   "file": "g2.json",
-  "count": 50
+  "count": 11,
+  "d": "الفيزياء",
+  "n": 1
  },
  {
   "group": 3,
   "file": "g3.json",
-  "count": 50
+  "count": 43,
+  "d": "الكيمياء",
+  "n": 1
+ },
+ {
+  "group": 4,
+  "file": "g4.json",
+  "count": 50,
+  "d": "الأحياء",
+  "n": 1
+ },
+ {
+  "group": 5,
+  "file": "g5.json",
+  "count": 5,
+  "d": "الأحياء",
+  "n": 2
  }
 ]

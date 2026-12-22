@@ -8,17 +8,30 @@ function link(href,text,cls="b",p=m){const a=el("a",cls,text,p);a.href=href;retu
 // النصوص الرياضية (أرقام وحروف لاتينية) تُعرض من اليسار لليمين داخل النص العربي
 function tx(t,cls,s,parent=m){const e=el(t,cls,null,parent);String(s).split(/([^\u0600-\u06FF]*[A-Za-z0-9][^\u0600-\u06FF]*)/).forEach((x,i)=>{if(!x)return;if(i%2){const sp=x.match(/^\s*/)[0],ep=x.match(/\s*$/)[0];if(sp)e.append(sp);const b=document.createElement("bdi");b.dir="ltr";b.textContent=x.trim();e.append(b);if(ep&&ep!==x)e.append(ep)}else e.append(x)});return e}
 function opt(parent,k,text,cls){const b=el("button",cls||"",null,parent);el("b","",L[k]+") ",b);tx("span","",text,b);return b}
-async function getG(g){if(!cache[g.group]){const r=await fetch("data/"+g.file);if(!r.ok)throw Error();cache[g.group]=await r.json()}return cache[g.group]}
+async function getG(g){if(!cache[g.group]){const r=await fetch("data/"+g.file+"?v="+g.group+"-"+g.count+"-s");if(!r.ok)throw Error();cache[g.group]=await r.json()}return cache[g.group]}
+// كل مادة لها مجموعاتها: g.d المادة، وg.n رقم المجموعة داخل المادة
+const SUBJ=["الرياضيات","الفيزياء","الكيمياء","الأحياء"];
+const bySubj=d=>groups.filter(g=>g.d===d).sort((a,b)=>a.n-b.n);
+const label=g=>g.d+" · المجموعة "+g.n;
+// نقل تقدم الطالب مرة واحدة من الترتيب القديم (مواد مختلطة) إلى مجموعات المواد، بحسب معرّف السؤال
+async function migrate(){if(mem.v===2)return;const A={},S={},had=Object.keys(mem).some(k=>/^[ds]\d+$/.test(k));
+if(had){const Qs=await Promise.all(groups.map(getG));
+Object.keys(mem).forEach(k=>{if(/^d\d+$/.test(k))Object.assign(A,mem[k]);if(/^s\d+$/.test(k))Object.assign(S,mem[k])});
+Object.keys(mem).forEach(k=>{if(/^[dspf]\d+$/.test(k))delete mem[k]});
+groups.forEach((g,j)=>{const d={},s={};Qs[j].forEach(q=>{if(A[q.id]!=null)d[q.id]=A[q.id];if(S[q.id])s[q.id]=1});
+if(Object.keys(d).length){mem["d"+g.group]=d;mem["s"+g.group]=s}if(Qs[j].every(q=>s[q.id]))mem["f"+g.group]=1})}
+delete mem.saved;mem.v=2;save()}
 const all=async()=>(await Promise.all(groups.map(getG))).flat();
 function mix(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function home(){const total=groups.reduce((a,g)=>a+g.count,0);
 if(!groups.length){el("p","","الموقع قيد التجهيز. ستظهر الأسئلة قريبًا.");return}
 el("p","","منصة تدريبية مجانية للاستعداد لاختبار التحصيلي: رياضيات، فيزياء، كيمياء، أحياء. سؤال في كل شاشة، ولا تنتقل للتالي إلا بعد الإجابة الصحيحة.");
 el("p","s","إجمالي الأسئلة: "+total+" · تُحفظ نتائجك على هذا الجهاز فقط. إن لاحظت خطأ فتحقق من مرجعك.");
-const cur=groups.find(g=>!mem["f"+g.group])||groups[groups.length-1];
-if(mem.saved){el("p","key","💾 تم الحفظ. بترجع للسؤال "+mem.saved.q+" في المجموعة "+mem.saved.g+".");delete mem.saved;save()}
-const pos=mem["p"+cur.group];link("#g/"+cur.group,mem["f"+cur.group]?"راجع المجموعة "+cur.group:pos!=null?"أكمل المجموعة "+cur.group+" من السؤال "+(pos+1):"ابدأ المجموعة "+cur.group,"b p");el("h3","","المجموعات (كل مجموعة حتى 50 سؤالًا)");
-groups.forEach(g=>{const s=mem["s"+g.group]||{};link("#g/"+g.group,"المجموعة "+g.group+(mem["f"+g.group]?" ✅":"")+" · حللت "+Object.keys(s).length+" من "+g.count)})}
+if(mem.saved){const g=groups.find(x=>x.group===mem.saved.g);if(g)el("p","key","💾 تم الحفظ. بترجع للسؤال "+mem.saved.q+" في "+label(g)+".");delete mem.saved;save()}
+const cur=groups.find(g=>g.group===mem.last&&mem["p"+g.group]!=null);
+if(cur)link("#g/"+cur.group,"أكمل "+label(cur)+" من السؤال "+(mem["p"+cur.group]+1),"b p");
+SUBJ.forEach(d=>{const gs=bySubj(d);if(!gs.length)return;el("h3","",d+" ("+gs.reduce((a,g)=>a+g.count,0)+" سؤالًا)");
+gs.forEach(g=>{const s=mem["s"+g.group]||{};link("#g/"+g.group,"المجموعة "+g.n+(mem["f"+g.group]&&Object.keys(s).length>=g.count?" ✅":"")+" · حللت "+Object.keys(s).length+" من "+g.count)})})}
 // لا انتقال قبل اختيار الإجابة الصحيحة
 function card(q,first,solved,onPick,p=m){const c=el("div","c",null,p);const h=el("div","s",null,c);el("span","tag",q.d,h);el("span","",q.t,h);tx("p","",q.q,c);
 const bs=q.o.map((o,i)=>opt(c,i,o)),msg=el("p","",null,c);
@@ -28,18 +41,18 @@ if(first!=null&&first!==q.a)wrong(first);if(solved)right();
 else bs.forEach((b,i)=>b.onclick=()=>{const ok=i===q.a;if(ok)right();else wrong(i);onPick(i,ok)});return c}
 async function group(n){const g=groups.find(x=>x.group===n);if(!g)return home();const Q=await getG(g),ans=mem["d"+n]||(mem["d"+n]={}),sol=mem["s"+n]||(mem["s"+n]={});
 const ok=q=>sol[q.id];let i=mem["p"+n];if(!(i>=0&&i<Q.length)){i=Q.findIndex(q=>!ok(q));if(i<0)i=0}
-const draw=()=>{mem["p"+n]=i;save();m.textContent="";scrollTo(0,0);el("h2","","المجموعة "+n);const pr=el("progress");pr.max=Q.length;pr.value=Q.filter(ok).length;const cn=el("div","s","");const upd=()=>{pr.value=Q.filter(ok).length;cn.textContent="السؤال "+(i+1)+" من "+Q.length+" · حللت "+pr.value};upd();
+const draw=()=>{mem["p"+n]=i;mem.last=n;save();m.textContent="";scrollTo(0,0);el("h2","",label(g));const pr=el("progress");pr.max=Q.length;pr.value=Q.filter(ok).length;const cn=el("div","s","");const upd=()=>{pr.value=Q.filter(ok).length;cn.textContent="السؤال "+(i+1)+" من "+Q.length+" · حللت "+pr.value};upd();
 const q=Q[i];let nx;card(q,ans[q.id],ok(q),(k,right)=>{if(ans[q.id]==null)ans[q.id]=k;if(right){sol[q.id]=1;if(nx)nx.disabled=false;upd()}save()});
 if(i<Q.length-1){nx=el("button","p","التالي");nx.disabled=!ok(q);nx.onclick=()=>{i++;draw()}}
-else el("button","p","إنهاء وعرض النتيجة").onclick=()=>{const j=Q.findIndex(q=>!ok(q));if(j<0)return result(n,Q,ans);alert("بقي "+Q.filter(q=>!ok(q)).length+" سؤالًا بلا حل. سننتقل إلى أولها.");i=j;draw()};
+else el("button","p","إنهاء وعرض النتيجة").onclick=()=>{const j=Q.findIndex(q=>!ok(q));if(j<0)return result(g,Q,ans);alert("بقي "+Q.filter(q=>!ok(q)).length+" سؤالًا بلا حل. سننتقل إلى أولها.");i=j;draw()};
 if(i>0)el("button","","السابق").onclick=()=>{i--;draw()};
 el("button","","💾 حفظ والخروج").onclick=()=>{mem.saved={g:n,q:i+1};save();location.hash="home"};
 el("button","","إعادة هذه المجموعة من البداية").onclick=()=>{if(!confirm("تمسح إجاباتك في هذه المجموعة؟"))return;[ans,sol].forEach(o=>Object.keys(o).forEach(k=>delete o[k]));save();i=0;draw()}};draw()}
-function result(n,Q,ans){m.textContent="";mem["f"+n]=1;delete mem["p"+n];save();const ok=Q.filter(q=>ans[q.id]===q.a);
-el("h2","","✅ أنهيت المجموعة "+n);el("p","","الصحيح من أول محاولة: "+ok.length+" من "+Q.length+" ("+Math.round(ok.length/Q.length*100)+"%)");
+function result(g,Q,ans){const n=g.group;m.textContent="";mem["f"+n]=1;delete mem["p"+n];save();const ok=Q.filter(q=>ans[q.id]===q.a);
+el("h2","","✅ أنهيت "+label(g));el("p","","الصحيح من أول محاولة: "+ok.length+" من "+Q.length+" ("+Math.round(ok.length/Q.length*100)+"%)");
 const t=el("table");const by={};Q.forEach(q=>{by[q.d]=by[q.d]||[0,0];by[q.d][1]++;if(ans[q.id]===q.a)by[q.d][0]++});
 Object.entries(by).forEach(([k,v])=>{const r=el("tr","",null,t);el("td","",k,r);el("td","",v[0]+" / "+v[1],r)});
-if(groups.some(g=>g.group===n+1))link("#g/"+(n+1),"المجموعة التالية "+(n+1),"b p");else el("p","s","لا توجد مجموعة جديدة الآن. تابعنا، تنضاف أسئلة جديدة باستمرار.");
+const ng=bySubj(g.d).find(x=>x.n===g.n+1);if(ng)link("#g/"+ng.group,"التالي: "+label(ng),"b p");else el("p","s","لا توجد مجموعة جديدة في هذه المادة الآن. تابعنا، تنضاف أسئلة جديدة باستمرار.");
 link("#review","مراجعة الأخطاء");link("#home","الرئيسية")}
 async function review(){const Q=await all();if(location.hash!=="#review")return;m.textContent="";el("h2","","مراجعة أخطائك");let n=0;
 for(const g of groups){const a=mem["d"+g.group];if(!a)continue;for(const q of await getG(g))if(a[q.id]!=null&&a[q.id]!==q.a){n++;
@@ -64,7 +77,7 @@ el("h2","","الاختبار");el("p","",N0+" سؤالًا عشوائيًّا م
 async function booklet(){const G=await Promise.all(groups.map(getG));if(location.hash!=="#booklet")return;m.textContent="";
 const cv=el("div","cover");el("div","","مركز التحصيلي",cv);el("h2","","ملزمة أسئلة التحصيلي",cv);el("div","",G.flat().length+" سؤالًا مع الإجابة الصحيحة",cv);
 el("button","p","طباعة أو حفظ PDF").onclick=()=>print();
-G.forEach((Q,j)=>{el("h3","chap","المجموعة "+groups[j].group);const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);tx("p","",q.q,h);
+G.forEach((Q,j)=>{el("h3","chap",label(groups[j]));const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);tx("p","",q.q,h);
 q.o.forEach((o,k)=>{const r=el("div",k===q.a?"o ok":"o",null,c);el("b","",L[k]+") ",r);tx("span","",o,r);if(k===q.a)el("i",""," ✔",r)});if(i<Q.length-1)el("div","orn","❖",book).setAttribute("aria-hidden","true")})})}
 async function videos(){let V=[];try{V=await(await fetch("data/videos.json",{cache:"no-store"})).json()}catch(e){}
 if(location.hash!=="#videos")return;m.textContent="";el("h2","","مقاطع يوتيوب");if(!V.length)el("p","","لا توجد مقاطع بعد.");
@@ -101,4 +114,4 @@ document.querySelectorAll("nav a").forEach(a=>a.hash==="#"+tab?a.setAttribute("a
 try{if(h.startsWith("g/"))await group(+h.slice(2));else if(h==="review")await review();else if(h==="exam")await exam();else if(h==="booklet")await booklet();else if(h==="videos")await videos();else if(h==="upload")upload();else home()}catch(e){m.textContent="تعذر تحميل البيانات. حدّث الصفحة."}}
 addEventListener("hashchange",route);
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-fetch("data/index.json",{cache:"no-store"}).then(r=>r.json()).then(x=>{groups=x;route()}).catch(()=>m.textContent="تعذر تحميل البيانات.");
+fetch("data/index.json",{cache:"no-store"}).then(r=>r.json()).then(async x=>{groups=x;await migrate();route()}).catch(()=>m.textContent="تعذر تحميل البيانات.");
