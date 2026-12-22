@@ -2,8 +2,9 @@
 """إضافة أسئلة جديدة للموقع: كل مادة في مجموعاتها، وكل مجموعة حتى 50 سؤالاً.
 
 الاستخدام:  python3 tools/add_questions.py new.json [--root .]
-- new.json: قائمة أسئلة بنفس صيغة docs/data/gN.json (id, d, t, q, o, a, e, src).
-- يحذف المكرر (نفس نص السؤال) مقابل المنشور.
+- new.json: قائمة أسئلة بنفس صيغة docs/data/gN.json (id, d, t, q, o, a, e, src)،
+  ومعها اختيارياً img (مثل img/x.png داخل docs) وalt لأسئلة الرسومات.
+- يحذف المكرر (نفس نص السؤال والرسمة) مقابل المنشور.
 - يكمل آخر مجموعة ناقصة في مادة السؤال، ثم يفتح مجموعة جديدة للمادة نفسها.
 - في index.json: group رقم الملف، وd المادة، وn رقم المجموعة داخل مادتها.
 """
@@ -14,6 +15,10 @@ SUBJECTS = ["الرياضيات", "الفيزياء", "الكيمياء", "ال�
 
 def norm(s):
     return re.sub(r"\s+", " ", s).strip()
+
+def key(q):
+    # سؤالان بالنص نفسه وبرسمتين مختلفتين ليسا مكررين
+    return (norm(q["q"]), q.get("img", ""))
 
 def load(p, default):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
@@ -33,10 +38,10 @@ def main():
     if bad:
         sys.exit(f"مادة غير معروفة: {bad}")
 
-    seen = {norm(q["q"]) for g in index for q in load(data / g["file"], [])}
+    seen = {key(q) for g in index for q in load(data / g["file"], [])}
     fresh, dup = [], 0
     for q in new:
-        k = norm(q["q"])
+        k = key(q)
         if k in seen:
             dup += 1
             continue

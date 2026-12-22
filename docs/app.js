@@ -7,6 +7,8 @@ function el(t,cls,text,parent=m){const e=document.createElement(t);if(cls)e.clas
 function link(href,text,cls="b",p=m){const a=el("a",cls,text,p);a.href=href;return a}
 // النصوص الرياضية (أرقام وحروف لاتينية) تُعرض من اليسار لليمين داخل النص العربي
 function tx(t,cls,s,parent=m){const e=el(t,cls,null,parent);String(s).split(/([^\u0600-\u06FF]*[A-Za-z0-9][^\u0600-\u06FF]*)/).forEach((x,i)=>{if(!x)return;if(i%2){const sp=x.match(/^\s*/)[0],ep=x.match(/\s*$/)[0];if(sp)e.append(sp);const b=document.createElement("bdi");b.dir="ltr";b.textContent=x.trim();e.append(b);if(ep&&ep!==x)e.append(ep)}else e.append(x)});return e}
+// رسمة السؤال (اختيارية): q.img مسار الصورة وq.alt وصفها
+function pic(q,p){if(!q.img)return;const e=el("img","pic",null,p);e.src=q.img;e.alt=q.alt||"رسمة السؤال"}
 function opt(parent,k,text,cls){const b=el("button",cls||"",null,parent);el("b","",L[k]+") ",b);tx("span","",text,b);return b}
 async function getG(g){if(!cache[g.group]){const r=await fetch("data/"+g.file+"?v="+g.group+"-"+g.count+"-s");if(!r.ok)throw Error();cache[g.group]=await r.json()}return cache[g.group]}
 // كل مادة لها مجموعاتها: g.d المادة، وg.n رقم المجموعة داخل المادة
@@ -33,7 +35,7 @@ if(cur)link("#g/"+cur.group,"أكمل "+label(cur)+" من السؤال "+(mem["p
 SUBJ.forEach(d=>{const gs=bySubj(d);if(!gs.length)return;el("h3","",d+" ("+gs.reduce((a,g)=>a+g.count,0)+" سؤالًا)");
 gs.forEach(g=>{const s=mem["s"+g.group]||{};link("#g/"+g.group,"المجموعة "+g.n+(mem["f"+g.group]&&Object.keys(s).length>=g.count?" ✅":"")+" · حللت "+Object.keys(s).length+" من "+g.count)})})}
 // لا انتقال قبل اختيار الإجابة الصحيحة
-function card(q,first,solved,onPick,p=m){const c=el("div","c",null,p);const h=el("div","s",null,c);el("span","tag",q.d,h);el("span","",q.t,h);tx("p","",q.q,c);
+function card(q,first,solved,onPick,p=m){const c=el("div","c",null,p);const h=el("div","s",null,c);el("span","tag",q.d,h);el("span","",q.t,h);tx("p","",q.q,c);pic(q,c);
 const bs=q.o.map((o,i)=>opt(c,i,o)),msg=el("p","",null,c);
 const wrong=k=>{bs[k].className="no";bs[k].disabled=true;msg.textContent="❌ خطأ، حاول مرة أخرى."};
 const right=()=>{bs.forEach(b=>b.disabled=true);bs[q.a].className="ok";msg.textContent="✅ صحيح: "+L[q.a];if(q.e){tx("p","key","💡 "+q.e,c)}};
@@ -65,10 +67,10 @@ const start=()=>{mem.t={i:0,ans:[],items:mix(Q).slice(0,N0).map(q=>[q.id,mix([0,
 const draw=()=>{m.textContent="";scrollTo(0,0);const t=mem.t,N=t.items.length;
 if(t.i>=N){el("h2","","نتيجة الاختبار");let ok=0;const by={};t.items.forEach(([id],j)=>{const q=byId[id];by[q.d]=by[q.d]||[0,0];by[q.d][1]++;if(t.ans[j]===q.a){ok++;by[q.d][0]++}});
 el("h3","","درجتك: "+ok+" من "+N+" ("+Math.round(ok/N*100)+"%)");const tb=el("table");Object.entries(by).forEach(([k,v])=>{const r=el("tr","",null,tb);el("td","",k,r);el("td","",v[0]+" / "+v[1],r)});
-el("h3","","الإجابات");t.items.forEach(([id,order],j)=>{const q=byId[id],c=el("div","c");tx("p","",(j+1)+". "+q.q,c);order.forEach((orig,k)=>opt(c,k,q.o[orig],orig===q.a?"ok":orig===t.ans[j]?"no":"").disabled=true)});
+el("h3","","الإجابات");t.items.forEach(([id,order],j)=>{const q=byId[id],c=el("div","c");tx("p","",(j+1)+". "+q.q,c);pic(q,c);order.forEach((orig,k)=>opt(c,k,q.o[orig],orig===q.a?"ok":orig===t.ans[j]?"no":"").disabled=true)});
 el("button","p","اختبار جديد").onclick=start;return}
 const [id,order]=t.items[t.i],q=byId[id];el("h2","","الاختبار");const pr=el("progress");pr.max=N;pr.value=t.i;el("div","s","السؤال "+(t.i+1)+" من "+N);
-const c=el("div","c");tx("p","",q.q,c);let sel=null;const bs=order.map((orig,k)=>opt(c,k,q.o[orig]));
+const c=el("div","c");tx("p","",q.q,c);pic(q,c);let sel=null;const bs=order.map((orig,k)=>opt(c,k,q.o[orig]));
 const nx=el("button","p",t.i===N-1?"إنهاء وعرض الدرجة":"التالي");nx.disabled=true;
 bs.forEach((b,k)=>b.onclick=()=>{sel=order[k];bs.forEach(x=>x.className="");b.className="sel";nx.disabled=false});
 nx.onclick=()=>{t.ans[t.i]=sel;t.i++;save();draw()}};
@@ -77,7 +79,7 @@ el("h2","","الاختبار");el("p","",N0+" سؤالًا عشوائيًّا م
 async function booklet(){const G=await Promise.all(groups.map(getG));if(location.hash!=="#booklet")return;m.textContent="";
 const cv=el("div","cover");el("div","","مركز التحصيلي",cv);el("h2","","ملزمة أسئلة التحصيلي",cv);el("div","",G.flat().length+" سؤالًا مع الإجابة الصحيحة",cv);
 el("button","p","طباعة أو حفظ PDF").onclick=()=>print();
-G.forEach((Q,j)=>{el("h3","chap",label(groups[j]));const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);tx("p","",q.q,h);
+G.forEach((Q,j)=>{el("h3","chap",label(groups[j]));const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);tx("p","",q.q,h);pic(q,c);
 q.o.forEach((o,k)=>{const r=el("div",k===q.a?"o ok":"o",null,c);el("b","",L[k]+") ",r);tx("span","",o,r);if(k===q.a)el("i",""," ✔",r)});if(i<Q.length-1)el("div","orn","❖",book).setAttribute("aria-hidden","true")})})}
 async function videos(){let V=[];try{V=await(await fetch("data/videos.json",{cache:"no-store"})).json()}catch(e){}
 if(location.hash!=="#videos")return;m.textContent="";el("h2","","مقاطع يوتيوب");if(!V.length)el("p","","لا توجد مقاطع بعد.");
