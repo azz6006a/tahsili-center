@@ -81,11 +81,19 @@ const cv=el("div","cover");el("div","","مركز التحصيلي",cv);el("h2","
 el("button","p","طباعة أو حفظ PDF").onclick=()=>print();
 G.forEach((Q,j)=>{el("h3","chap",label(groups[j]));const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);tx("p","",q.q,h);pic(q,c);
 q.o.forEach((o,k)=>{const r=el("div",k===q.a?"o ok":"o",null,c);el("b","",L[k]+") ",r);tx("span","",o,r);if(k===q.a)el("i",""," ✔",r)});if(i<Q.length-1)el("div","orn","❖",book).setAttribute("aria-hidden","true")})})}
+// المقاطع: v.d المادة، وv.t الموضوع، وv.by القناة. يُقبل رابط مقطع أو قائمة تشغيل
+function embed(url){const l=(url.match(/[?&]list=([\w-]+)/)||[])[1],id=(url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/)||[])[1];
+const base="https://www.youtube-nocookie.com/embed/";return id?base+id+(l?"?list="+l:""):l?base+"videoseries?list="+l:null}
 async function videos(){let V=[];try{V=await(await fetch("data/videos.json",{cache:"no-store"})).json()}catch(e){}
-if(location.hash!=="#videos")return;m.textContent="";el("h2","","مقاطع يوتيوب");if(!V.length)el("p","","لا توجد مقاطع بعد.");
-V.forEach(v=>{const id=(v.url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/)||[])[1];const c=el("div","c");el("h3","",v.title,c);
-if(id){const f=el("iframe","v",null,c);f.src="https://www.youtube-nocookie.com/embed/"+id;f.title=v.title;f.loading="lazy";f.allowFullscreen=true}
-const a=link(v.url,"فتح في يوتيوب","s",c);a.target="_blank";a.rel="noopener"})}
+if(location.hash!=="#videos")return;m.textContent="";el("h2","","شروحات يوتيوب");if(!V.length){el("p","","لا توجد مقاطع بعد.");return}
+el("p","s","شروحات مجانية من قنوات على يوتيوب، مرتبة حسب المادة. المقاطع ملك لأصحابها.");
+const ds=[...SUBJ,...new Set(V.map(v=>v.d||"عام").filter(d=>!SUBJ.includes(d)))].filter(d=>V.some(v=>(v.d||"عام")===d));
+const chips=el("div","chips"),list=el("div");
+const show=d=>{[...chips.children].forEach(b=>{const on=b.textContent===d;b.className=on?"p":"";b.setAttribute("aria-pressed",on)});list.textContent="";
+V.filter(v=>(v.d||"عام")===d).forEach(v=>{const c=el("div","c",null,list),h=el("div","s",null,c);if(v.t)el("span","tag",v.t,h);if(v.by)el("span","","قناة: "+v.by,h);if(v.len)el("span",""," · "+v.len,h);el("h3","",v.title,c);
+const src=embed(v.url);if(src){const b=el("button","p","▶ شغّل هنا",c);b.onclick=()=>{const f=document.createElement("iframe");f.className="v";f.src=src;f.title=v.title;f.allow="encrypted-media; picture-in-picture; fullscreen";f.allowFullscreen=true;f.referrerPolicy="strict-origin-when-cross-origin";b.replaceWith(f)}}
+const a=link(v.url,"فتح في يوتيوب","s",c);a.target="_blank";a.rel="noopener"})};
+ds.forEach(d=>{el("button","",d,chips).onclick=()=>show(d)});show(ds[0])}
 // رفع ملف PDF بدون تسجيل؛ يُحفظ عند Cloudflare ويُعالج يوميًّا الساعة 6 صباحًا
 const INBOX="https://tahsili-inbox.tahsili-center.workers.dev/upload";
 function upload(){el("h2","","ارفع ملف أسئلة");el("p","","عندك ملف أسئلة تحصيلي؟ ارفعه هنا وبنضيف أسئلته للموقع بعد التحقق منها وحذف المكرر. ما يحتاج إيميل ولا تسجيل.");
