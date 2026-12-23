@@ -2,7 +2,7 @@
  {
   "group": 1,
   "file": "g1.json",
-  "count": 47,
+  "count": 50,
   "d": "الرياضيات",
   "n": 1
  },
@@ -16,7 +16,7 @@
  {
   "group": 3,
   "file": "g3.json",
-  "count": 43,
+  "count": 50,
   "d": "الكيمياء",
   "n": 1
  },
@@ -30,8 +30,36 @@
  {
   "group": 5,
   "file": "g5.json",
-  "count": 12,
+  "count": 50,
   "d": "الأحياء",
   "n": 2
+ },
+ {
+  "group": 6,
+  "file": "g6.json",
+  "count": 50,
+  "d": "الرياضيات",
+  "n": 2
+ },
+ {
+  "group": 7,
+  "file": "g7.json",
+  "count": 9,
+  "d": "الرياضيات",
+  "n": 3
+ },
+ {
+  "group": 8,
+  "file": "g8.json",
+  "count": 49,
+  "d": "الكيمياء",
+  "n": 2
+ },
+ {
+  "group": 9,
+  "file": "g9.json",
+  "count": 13,
+  "d": "الأحياء",
+  "n": 3
  }
 ]
