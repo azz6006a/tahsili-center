@@ -114,22 +114,43 @@
  {
   "group": 17,
   "file": "g17.json",
-  "count": 31,
+  "count": 50,
   "d": "الرياضيات",
   "n": 6
  },
  {
   "group": 18,
   "file": "g18.json",
-  "count": 20,
+  "count": 50,
   "d": "الكيمياء",
   "n": 6
  },
  {
   "group": 19,
   "file": "g19.json",
-  "count": 42,
+  "count": 50,
   "d": "الأحياء",
   "n": 6
+ },
+ {
+  "group": 20,
+  "file": "g20.json",
+  "count": 39,
+  "d": "الرياضيات",
+  "n": 7
+ },
+ {
+  "group": 21,
+  "file": "g21.json",
+  "count": 29,
+  "d": "الكيمياء",
+  "n": 7
+ },
+ {
+  "group": 22,
+  "file": "g22.json",
+  "count": 45,
+  "d": "الأحياء",
+  "n": 7
  }
 ]
