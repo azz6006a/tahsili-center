@@ -9,12 +9,12 @@ function link(href,text,cls="b",p=m){const a=el("a",cls,text,p);a.href=href;retu
 function tx(t,cls,s,parent=m){const e=el(t,cls,null,parent);String(s).split(/([^\u0600-\u06FF]*[A-Za-z0-9][^\u0600-\u06FF]*)/).forEach((x,i)=>{if(!x)return;if(i%2){const sp=x.match(/^\s*/)[0],ep=x.match(/\s*$/)[0];if(sp)e.append(sp);const b=document.createElement("bdi");b.dir="ltr";b.textContent=x.trim();e.append(b);if(ep&&ep!==x)e.append(ep)}else e.append(x)});return e}
 // رسمة السؤال (اختيارية): q.img مسار الصورة وq.alt وصفها
 function pic(q,p){if(!q.img)return;const e=el("img","pic",null,p);e.src=q.img;e.alt=q.alt||"رسمة السؤال"}
-// q.pic: السؤال وخياراته كلها داخل الصورة بالحروف A B C D، فلا يُخلط ترتيبها ويُستخدم النص وصفًا للصورة فقط
-const AB=["A","B","C","D"],lab=(q,k)=>(q.pic?AB:L)[k],order4=q=>q.pic?[0,1,2,3]:mix([0,1,2,3]);
+// q.pic (1 = حروف A B C D، و2 = حروف أ ب ج د): السؤال وخياراته كلها داخل الصورة بالحروف A B C D، فلا يُخلط ترتيبها ويُستخدم النص وصفًا للصورة فقط
+const AB=["A","B","C","D"],lab=(q,k)=>(q.pic===1?AB:L)[k],order4=q=>q.pic?[0,1,2,3]:mix([0,1,2,3]);
 function ask(q,p,pre=""){if(!q.pic){tx("p","",pre+q.q,p);return pic(q,p)}if(pre)el("p","",pre,p);pic(q,p);p.lastChild.classList.add("full")}
-function opts(q,p){return q.pic?el("div","abcd",null,p):p}
-function opt(parent,k,text,cls,q){if(q&&q.pic){const b=el("button",cls||"",AB[k],parent);b.setAttribute("aria-label","الخيار "+AB[k]);return b}const b=el("button",cls||"",null,parent);el("b","",L[k]+") ",b);tx("span","",text,b);return b}
-async function getG(g){if(!cache[g.group]){const r=await fetch("data/"+g.file+"?v="+g.group+"-"+g.count+"-s");if(!r.ok)throw Error();cache[g.group]=await r.json()}return cache[g.group]}
+function opts(q,p){return q.pic?el("div",q.pic===2?"abcd ar":"abcd",null,p):p}
+function opt(parent,k,text,cls,q){if(q&&q.pic){const b=el("button",cls||"",lab(q,k),parent);b.setAttribute("aria-label","الخيار "+lab(q,k));return b}const b=el("button",cls||"",null,parent);el("b","",L[k]+") ",b);tx("span","",text,b);return b}
+async function getG(g){if(!cache[g.group]){const r=await fetch("data/"+g.file+"?v="+g.group+"-"+g.count+"-t");if(!r.ok)throw Error();cache[g.group]=await r.json()}return cache[g.group]}
 // كل مادة لها مجموعاتها: g.d المادة، وg.n رقم المجموعة داخل المادة
 const SUBJ=["الرياضيات","الفيزياء","الكيمياء","الأحياء"];
 const bySubj=d=>groups.filter(g=>g.d===d).sort((a,b)=>a.n-b.n);
@@ -98,12 +98,12 @@ const c=el("div","c");ask(q,c);let sel=null;const ob=opts(q,c),bs=order.map((ori
 const nx=el("button","p",t.i===N-1?"إنهاء وعرض الدرجة":"التالي");nx.disabled=true;
 bs.forEach((b,k)=>b.onclick=()=>{sel=order[k];bs.forEach(x=>x.className="");b.className="sel";nx.disabled=false});
 nx.onclick=()=>{t.ans[t.i]=sel;t.i++;save();draw()}};
-m.textContent="";if(mem.t&&mem.t.i<mem.t.items.length&&mem.t.items.every(([id])=>byId[id]))return draw();
+m.textContent="";if(mem.t&&mem.t.i<mem.t.items.length&&mem.t.items.every(([id])=>byId[id])){mem.t.items.forEach(x=>{if(byId[x[0]].pic)x[1]=[0,1,2,3]});return draw()}
 el("h2","","الاختبار");el("p","",N0+" سؤالًا عشوائيًّا من كل الأسئلة، والخيارات مخلوطة. لا تظهر الإجابات إلا في النهاية.");el("button","p","ابدأ الاختبار").onclick=start}
 async function booklet(){const G=await Promise.all(groups.map(getG));if(location.hash!=="#booklet")return;m.textContent="";
 const cv=el("div","cover");el("div","","مركز التحصيلي",cv);el("h2","","ملزمة أسئلة التحصيلي",cv);el("div","",G.flat().length+" سؤالًا مع الإجابة الصحيحة",cv);
 el("button","p","طباعة أو حفظ PDF").onclick=()=>print();
-G.forEach((Q,j)=>{el("h3","chap",label(groups[j]));const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);if(q.pic){ask(q,c);const r=el("div","o ok","الإجابة: ",c);el("b","",AB[q.a],r)}else{tx("p","",q.q,h);pic(q,c);
+G.forEach((Q,j)=>{el("h3","chap",label(groups[j]));const book=el("div","book");Q.forEach((q,i)=>{const c=el("section","bq",null,book),h=el("div","bh",null,c);el("span","num","السؤال "+(i+1),h);if(q.pic){ask(q,c);const r=el("div","o ok","الإجابة: ",c);el("b","",lab(q,q.a),r)}else{tx("p","",q.q,h);pic(q,c);
 q.o.forEach((o,k)=>{const r=el("div",k===q.a?"o ok":"o",null,c);el("b","",L[k]+") ",r);tx("span","",o,r);if(k===q.a)el("i",""," ✔",r)})}if(i<Q.length-1)el("div","orn","❖",book).setAttribute("aria-hidden","true")})})}
 // المقاطع: v.d المادة، وv.t الموضوع، وv.by القناة. يُقبل رابط مقطع أو قائمة تشغيل
 function embed(url){const l=(url.match(/[?&]list=([\w-]+)/)||[])[1],id=(url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/)||[])[1];
