@@ -17,21 +17,41 @@ function opt(parent,k,text,cls,q){if(q&&q.pic){const b=el("button",cls||"",lab(q
 async function getG(g){if(!cache[g.group]){const r=await fetch("data/"+g.file+"?v="+g.group+"-"+g.count+"-t");if(!r.ok)throw Error();cache[g.group]=await r.json()}return cache[g.group]}
 // كل مادة لها مجموعاتها: g.d المادة، وg.n رقم المجموعة داخل المادة
 const SUBJ=["الرياضيات","الفيزياء","الكيمياء","الأحياء"];
-const bySubj=d=>groups.filter(g=>g.d===d).sort((a,b)=>a.n-b.n);
-const label=g=>g.d+" · المجموعة "+g.n;
+// g.sec==="leaks": مجموعات «قسم التسريبات»، ترقيمها مستقل ولا تظهر مع مجموعات المواد
+const LK="قسم التسريبات",inSec=sec=>groups.filter(g=>(g.sec||"")===sec);
+const bySubj=(d,sec="")=>inSec(sec).filter(g=>g.d===d).sort((a,b)=>a.n-b.n);
+const label=g=>(g.sec?LK+" · ":"")+g.d+" · المجموعة "+g.n;
+const subjHash=g=>(g.sec?"l/":"s/")+SUBJ.indexOf(g.d);
+const nq=n=>n+(n%100>2&&n%100<11?" أسئلة":n%100>10?" سؤالًا":" سؤال");
 // علامة «تم الحل»: mem["k"+رقم الملف] = عدد أسئلة المجموعة وقت التعليم، و0 = أرجعها الطالب بنفسه.
 // إن زادت أسئلة المجموعة بعد التعليم رجعت إلى «لم يتم الحل» حتى لا تفوته الأسئلة الجديدة.
 const nSol=g=>Math.min(g.count,Object.keys(mem["s"+g.group]||{}).length);
 const isDone=g=>{const k=mem["k"+g.group];return k!=null?k>0&&k>=g.count:nSol(g)>=g.count};
 const mark=(g,on)=>{mem["k"+g.group]=on?g.count:0;save()};
 // نقل تقدم الطالب مرة واحدة من الترتيب القديم (مواد مختلطة) إلى مجموعات المواد، بحسب معرّف السؤال
-async function migrate(){if(mem.v===2)return;const A={},S={},had=Object.keys(mem).some(k=>/^[ds]\d+$/.test(k));
+async function migrate(){if(mem.v>=2)return migrate3();const A={},S={},had=Object.keys(mem).some(k=>/^[ds]\d+$/.test(k));
 if(had){const Qs=await Promise.all(groups.map(getG));
 Object.keys(mem).forEach(k=>{if(/^d\d+$/.test(k))Object.assign(A,mem[k]);if(/^s\d+$/.test(k))Object.assign(S,mem[k])});
 Object.keys(mem).forEach(k=>{if(/^[dspf]\d+$/.test(k))delete mem[k]});
 groups.forEach((g,j)=>{const d={},s={};Qs[j].forEach(q=>{if(A[q.id]!=null)d[q.id]=A[q.id];if(S[q.id])s[q.id]=1});
 if(Object.keys(d).length){mem["d"+g.group]=d;mem["s"+g.group]=s}if(Qs[j].every(q=>s[q.id]))mem["f"+g.group]=1})}
-delete mem.saved;mem.v=2;save()}
+delete mem.saved;mem.v=3;save()}
+// نقل تقدم الطالب مرة واحدة عند فصل أسئلة التسريبات (ts-) عن مجموعات المواد
+// [المجموعة القديمة، مجموعة التسريبات، عدد أسئلة التسريبات قبل النقل، وبعده، موضع أول سؤال منقول في القديمة]
+// الأعداد ثابتة وقت النقل (2027-01-01) حتى يصح النقل ولو زادت المجموعات لاحقًا
+const MOVES=[[71,123,43,50,43],[122,124,4,43,11],[78,125,32,50,21],[78,127,0,11,39],[88,126,17,51,16]],LEFT={71:43,122:11,78:21,88:16};
+async function migrate3(){if(mem.v===3)return;
+if(MOVES.some(([a,b])=>[a,b].some(n=>["d","s","k","p"].some(c=>mem[c+n]!=null)))){
+const of=n=>groups.find(g=>g.group===n),Qs=await Promise.all(MOVES.map(([,b])=>getG(of(b))));
+const was=(n,c)=>{const k=mem["k"+n];return k!=null?k>0&&k>=c:Object.keys(mem["s"+n]||{}).length>=c};
+const src=Object.fromEntries(MOVES.map(([a])=>[a,was(a,50)])),last=mem.last,pos=mem["p"+last];
+MOVES.forEach(([a,b,n0,n1,at],j)=>{const moved=Qs[j].slice(n0,n1),sa=mem["s"+a]||{},done=(src[a]||moved.every(q=>sa[q.id]))&&(!n0||was(b,n0));
+moved.forEach((q,i)=>{["d","s"].forEach(c=>{const o=mem[c+a];if(o&&o[q.id]!=null){(mem[c+b]=mem[c+b]||{})[q.id]=o[q.id];delete o[q.id]}});
+// كان واقفًا عند سؤال انتقل: يكمل من مكانه الجديد
+if(last===a&&pos===at+i){mem.last=b;mem["p"+b]=n0+i}});
+if(done)mem["k"+b]=n1});
+Object.keys(src).forEach(a=>{const c=LEFT[a];if(mem["k"+a]>c)mem["k"+a]=c;if(mem["p"+a]>=c)delete mem["p"+a]})}
+delete mem.saved;mem.v=3;save()}
 const all=async()=>(await Promise.all(groups.map(getG))).flat();
 function mix(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function home(){const total=groups.reduce((a,g)=>a+g.count,0);
@@ -41,22 +61,27 @@ el("p","s","إجمالي الأسئلة: "+total+" · تُحفظ نتائجك ع
 if(mem.saved){const g=groups.find(x=>x.group===mem.saved.g);if(g)el("p","key","💾 تم الحفظ. بترجع للسؤال "+mem.saved.q+" في "+label(g)+".");delete mem.saved;save()}
 const cur=groups.find(g=>g.group===mem.last&&mem["p"+g.group]!=null);
 if(cur&&!isDone(cur))link("#g/"+cur.group,"أكمل "+label(cur)+" من السؤال "+(mem["p"+cur.group]+1),"b p");
-el("h3","","اختر المادة");const box=el("div","subs");
-SUBJ.forEach((d,j)=>{const gs=bySubj(d);if(!gs.length)return;const a=link("#s/"+j,null,"sub",box),k=gs.filter(isDone).length;
-el("span","ic",ICON[j],a).setAttribute("aria-hidden","true");el("b","",d,a);el("span","s",gs.reduce((x,g)=>x+g.count,0)+" سؤالًا",a);bar(k,gs.length,a);el("span","s","تم حل "+k+" من "+gs.length,a)})}
+el("h3","","اختر المادة");subs("");
+const K=inSec("leaks");if(K.length){el("h3","",LK);const a=link("#l",null,"sub wide"),k=K.filter(isDone).length;
+el("span","ic","🗂️",a).setAttribute("aria-hidden","true");el("b","",LK,a);el("span","s",nq(K.reduce((x,g)=>x+g.count,0))+" من ملفات التسريبات، مستقلة عن أسئلة الكتب",a);bar(k,K.length,a);el("span","s","تم حل "+k+" من "+K.length,a)}}
+// بطاقات المواد: في الرئيسية وفي «قسم التسريبات»
+function subs(sec){const box=el("div","subs");
+SUBJ.forEach((d,j)=>{const gs=bySubj(d,sec);if(!gs.length)return;const a=link((sec?"#l/":"#s/")+j,null,"sub",box),k=gs.filter(isDone).length;
+el("span","ic",ICON[j],a).setAttribute("aria-hidden","true");el("b","",d,a);el("span","s",nq(gs.reduce((x,g)=>x+g.count,0)),a);bar(k,gs.length,a);el("span","s","تم حل "+k+" من "+gs.length,a)})}
+function leaks(){if(!inSec("leaks").length)return home();el("h2","","🗂️ "+LK);el("p","s","أسئلة ملفات التسريبات لحالها، مستقلة عن أسئلة الكتب. اختر المادة.");subs("leaks");link("#home","الرئيسية")}
 const ICON=["📐","⚡","🧪","🧬"];
 function bar(v,max,p){const b=el("span","bar",null,p);el("i","",null,b).style.width=v/max*100+"%"}
 // صفحة المادة: قائمتان، «لم يتم الحل» و«تم الحل»
 let tab=0;
-function subject(j){const d=SUBJ[j],gs=d?bySubj(d):[];if(!gs.length)return home();let last=null;tab=0;
-const draw=()=>{const y=scrollY;m.textContent="";el("h2","",ICON[j]+" "+d);const L2=[gs.filter(g=>!isDone(g)),gs.filter(isDone)];
+function subject(j,sec=""){const d=SUBJ[j],gs=d?bySubj(d,sec):[];if(!gs.length)return home();let last=null;tab=0;
+const draw=()=>{const y=scrollY;m.textContent="";el("h2","",ICON[j]+" "+(sec?LK+" · ":"")+d);const L2=[gs.filter(g=>!isDone(g)),gs.filter(isDone)];
 const sg=el("div","seg");["لم يتم الحل","تم الحل"].forEach((t,i)=>{const b=el("button","",t+" ("+L2[i].length+")",sg);b.setAttribute("aria-pressed",tab===i);b.onclick=()=>{tab=i;last=null;draw()}});
 const st=el("div","undo");st.setAttribute("role","status");if(last){const g=last;el("span","","نُقلت المجموعة "+g.n+" إلى «"+(isDone(g)?"تم الحل":"لم يتم الحل")+"»",st);el("button","","تراجع",st).onclick=()=>{mark(g,!isDone(g));last=null;draw()}}
-if(!L2[tab].length)el("p","empty",tab?"ما فيه مجموعات هنا بعد. إذا خلصت مجموعة اضغط «تم الحل» وتنتقل إلى هذه القائمة.":"🎉 أنهيت كل مجموعات "+d+".");
+if(!L2[tab].length)el("p","empty",tab?"ما فيه مجموعات هنا بعد. إذا خلصت مجموعة اضغط «تم الحل» وتنتقل إلى هذه القائمة.":"🎉 أنهيت كل مجموعات "+d+(sec?" في "+LK:"")+".");
 L2[tab].forEach(g=>{const w=el("div","row"),a=link("#g/"+g.group,null,"go",w),n=nSol(g),k=mem["k"+g.group];el("span","no2",g.n,a);const t=el("span","tt",null,a);el("b","","المجموعة "+g.n,t);
-el("span","s",(n?"حللت "+n+" من "+g.count:g.count+" سؤالًا")+(k>0&&k<g.count?" · أُضيفت أسئلة جديدة":""),t);bar(n,g.count,t);
+el("span","s",(n?"حللت "+n+" من "+g.count:nq(g.count))+(k>0&&k<g.count?" · أُضيفت أسئلة جديدة":""),t);bar(n,g.count,t);
 const b=el("button",tab?"back":"done",tab?"إرجاع":"تم الحل",w);b.setAttribute("aria-label",(tab?"إرجاع المجموعة ":"تم حل المجموعة ")+g.n);b.onclick=()=>{mark(g,!tab);last=g;draw()}});
-scrollTo(0,y)};draw()}
+if(sec)link("#l","كل مواد "+LK);scrollTo(0,y)};draw()}
 // لا انتقال قبل اختيار الإجابة الصحيحة
 function card(q,first,solved,onPick,p=m){const c=el("div","c",null,p);const h=el("div","s",null,c);el("span","tag",q.d,h);el("span","",q.t,h);ask(q,c);
 const ob=opts(q,c),bs=q.o.map((o,i)=>opt(ob,i,o,"",q)),msg=el("p","",null,c);
@@ -72,14 +97,14 @@ if(i<Q.length-1){nx=el("button","p","التالي");nx.disabled=!ok(q);nx.onclic
 else el("button","p","إنهاء وعرض النتيجة").onclick=()=>{const j=Q.findIndex(q=>!ok(q));if(j<0)return result(g,Q,ans);alert("بقي "+Q.filter(q=>!ok(q)).length+" سؤالًا بلا حل. سننتقل إلى أولها.");i=j;draw()};
 if(i>0)el("button","","السابق").onclick=()=>{i--;draw()};
 el("button","","💾 حفظ والخروج").onclick=()=>{mem.saved={g:n,q:i+1};save();location.hash="home"};
-const dn=isDone(g);el("button",dn?"":"done",dn?"↩️ إرجاع إلى «لم يتم الحل»":"✓ تم الحل").onclick=()=>{mark(g,!dn);location.hash="s/"+SUBJ.indexOf(g.d)};
+const dn=isDone(g);el("button",dn?"":"done",dn?"↩️ إرجاع إلى «لم يتم الحل»":"✓ تم الحل").onclick=()=>{mark(g,!dn);location.hash=subjHash(g)};
 el("button","","إعادة هذه المجموعة من البداية").onclick=()=>{if(!confirm("تمسح إجاباتك في هذه المجموعة؟"))return;[ans,sol].forEach(o=>Object.keys(o).forEach(k=>delete o[k]));delete mem["k"+n];save();i=0;draw()}};draw()}
 function result(g,Q,ans){const n=g.group;m.textContent="";mem["f"+n]=1;delete mem["p"+n];mark(g,1);const ok=Q.filter(q=>ans[q.id]===q.a);
 el("h2","","✅ أنهيت "+label(g));el("p","","الصحيح من أول محاولة: "+ok.length+" من "+Q.length+" ("+Math.round(ok.length/Q.length*100)+"%)");
 const t=el("table");const by={};Q.forEach(q=>{by[q.d]=by[q.d]||[0,0];by[q.d][1]++;if(ans[q.id]===q.a)by[q.d][0]++});
 Object.entries(by).forEach(([k,v])=>{const r=el("tr","",null,t);el("td","",k,r);el("td","",v[0]+" / "+v[1],r)});
-const rest=bySubj(g.d).filter(x=>!isDone(x)),ng=rest.find(x=>x.n>g.n)||rest[0];if(ng)link("#g/"+ng.group,"التالي: "+label(ng),"b p");else el("p","s","لا توجد مجموعة جديدة في هذه المادة الآن. تابعنا، تنضاف أسئلة جديدة باستمرار.");
-link("#s/"+SUBJ.indexOf(g.d),"كل مجموعات "+g.d);link("#review","مراجعة الأخطاء");link("#home","الرئيسية")}
+const rest=bySubj(g.d,g.sec).filter(x=>!isDone(x)),ng=rest.find(x=>x.n>g.n)||rest[0];if(ng)link("#g/"+ng.group,"التالي: "+label(ng),"b p");else el("p","s","لا توجد مجموعة جديدة في هذه المادة الآن. تابعنا، تنضاف أسئلة جديدة باستمرار.");
+link("#"+subjHash(g),"كل مجموعات "+g.d+(g.sec?" في "+LK:""));link("#review","مراجعة الأخطاء");link("#home","الرئيسية")}
 async function review(){const Q=await all();if(location.hash!=="#review")return;m.textContent="";el("h2","","مراجعة أخطائك");let n=0;
 for(const g of groups){const a=mem["d"+g.group];if(!a)continue;for(const q of await getG(g))if(a[q.id]!=null&&a[q.id]!==q.a){n++;
 const c=card(q,a[q.id],true);el("button","","أعد المحاولة",c).onclick=()=>{const x=document.createElement("div");c.replaceWith(x);card(q,null,false,()=>{},x)}}}
@@ -145,7 +170,7 @@ send(0,0)}}
 async function route(){if(groups===null)return;const h=location.hash.slice(1);m.textContent="";scrollTo(0,0);
 const nav=["exam","review","booklet","videos","upload"].includes(h)?h:"home";
 document.querySelectorAll("nav a").forEach(a=>a.hash==="#"+nav?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
-try{if(h.startsWith("s/"))subject(+h.slice(2));else if(h.startsWith("g/"))await group(+h.slice(2));else if(h==="review")await review();else if(h==="exam")await exam();else if(h==="booklet")await booklet();else if(h==="videos")await videos();else if(h==="upload")upload();else home()}catch(e){m.textContent="تعذر تحميل البيانات. حدّث الصفحة."}}
+try{if(h.startsWith("s/"))subject(+h.slice(2));else if(h==="l")leaks();else if(h.startsWith("l/"))subject(+h.slice(2),"leaks");else if(h.startsWith("g/"))await group(+h.slice(2));else if(h==="review")await review();else if(h==="exam")await exam();else if(h==="booklet")await booklet();else if(h==="videos")await videos();else if(h==="upload")upload();else home()}catch(e){m.textContent="تعذر تحميل البيانات. حدّث الصفحة."}}
 addEventListener("hashchange",route);
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 fetch("data/index.json",{cache:"no-store"}).then(r=>r.json()).then(async x=>{groups=x;await migrate();route()}).catch(()=>m.textContent="تعذر تحميل البيانات.");
