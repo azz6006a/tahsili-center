@@ -41,3 +41,5 @@ nav{grid-template-columns:repeat(6,1fr)}input{display:block;width:100%;font:inhe
 .undo{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;padding:4px 12px;background:#eef2fb;border-radius:11px}.undo:empty{display:none}.undo button{width:auto;margin:0;border:0;background:none;color:#2b4a8b;font-weight:700;min-height:44px}
 .empty{text-align:center;padding:24px 10px;color:#556}
 .row .done{background:#fff}
+
+.wide{border-color:#d4b25c}

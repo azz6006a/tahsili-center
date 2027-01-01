@@ -6,6 +6,8 @@
   ومعها اختيارياً img (مثل img/x.png داخل docs) وalt لأسئلة الرسومات.
 - يحذف المكرر (نفس نص السؤال والرسمة) مقابل المنشور.
 - يكمل آخر مجموعة ناقصة في مادة السؤال، ثم يفتح مجموعة جديدة للمادة نفسها.
+- أسئلة ملفات التسريبات (المعرّف يبدأ بـ ts- أو كلمة «تسريب» في src) تذهب وحدها إلى «قسم التسريبات»
+  (sec = "leaks" في index.json) ولا تختلط بمجموعات المواد.
 - في index.json: group رقم الملف، وd المادة، وn رقم المجموعة داخل مادتها.
 """
 import json, re, sys, pathlib
@@ -26,6 +28,9 @@ def load(p, default):
 def save(p, obj):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+
+def section(q):
+    return "leaks" if q["id"].startswith("ts-") or "تسريب" in q.get("src", "") else ""
 
 def main():
     args = sys.argv[1:]
@@ -49,9 +54,9 @@ def main():
         fresh.append(q)
 
     created = 0
-    for d in SUBJECTS:
-        pool = [q for q in fresh if q["d"] == d]
-        mine = [g for g in index if g["d"] == d]
+    for d, sec in [(d, sec) for sec in ("", "leaks") for d in SUBJECTS]:
+        pool = [q for q in fresh if q["d"] == d and section(q) == sec]
+        mine = [g for g in index if g["d"] == d and g.get("sec", "") == sec]
         if pool and mine and mine[-1]["count"] < SIZE:
             g = mine[-1]
             qs = load(data / g["file"], [])
@@ -65,12 +70,13 @@ def main():
             num = max((g["group"] for g in index), default=0) + 1
             n += 1
             save(data / f"g{num}.json", chunk)
-            index.append({"group": num, "file": f"g{num}.json", "count": len(chunk), "d": d, "n": n})
+            index.append({"group": num, "file": f"g{num}.json", "count": len(chunk), "d": d, "n": n, **({"sec": sec} if sec else {})})
             created += 1
 
     save(data / "index.json", index)
     print(f"جديد: {len(fresh)} | مكرر محذوف: {dup} | مجموعات جديدة: {created}")
     for d in SUBJECTS:
-        print(d, sum(g["count"] for g in index if g["d"] == d))
+        print(d, sum(g["count"] for g in index if g["d"] == d and not g.get("sec")),
+              "| التسريبات:", sum(g["count"] for g in index if g["d"] == d and g.get("sec")))
 
 main()
